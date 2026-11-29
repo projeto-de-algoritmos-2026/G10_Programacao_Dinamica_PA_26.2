@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import threading
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from backend.analysis.errors import ThreatAlignError
 from backend.analysis.service import (
@@ -17,6 +19,7 @@ from backend.analysis.service import (
 )
 
 DEFAULT_MAX_BODY_BYTES = 262_144  # 256 KiB
+DEFAULT_FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
 
 
 def _error_response(
@@ -53,6 +56,7 @@ def create_app(
     *,
     limits: ComparisonLimits | None = None,
     max_body_bytes: int = DEFAULT_MAX_BODY_BYTES,
+    frontend_dir: Path | None = DEFAULT_FRONTEND_DIR,
 ) -> FastAPI:
     """Cria a instância FastAPI configurada com limites e trava de admissão."""
     cfg_limits = DEFAULT_LIMITS if limits is None else limits
@@ -149,6 +153,13 @@ def create_app(
             )
         finally:
             admission_lock.release()
+
+    if frontend_dir is not None and frontend_dir.is_dir():
+        application.mount(
+            "/",
+            StaticFiles(directory=str(frontend_dir), html=True),
+            name="frontend",
+        )
 
     return application
 

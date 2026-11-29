@@ -1,0 +1,156 @@
+"""Aplicação FastAPI em loopback para comparação de instruções Assembly."""
+
+from __future__ import annotations
+
+import json
+import threading
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+
+from backend.analysis.errors import ThreatAlignError
+from backend.analysis.service import (
+    DEFAULT_LIMITS,
+    ComparisonLimits,
+    compare_sequences,
+)
+
+DEFAULT_MAX_BODY_BYTES = 262_144  # 256 KiB
+
+
+def _error_response(
+    *,
+    status_code: int,
+    code: str,
+    message: str,
+    field: str | None = None,
+    source_position: dict[str, int] | None = None,
+    details: dict[str, Any] | None = None,
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=status_code,
+        content={
+            "error": {
+                "code": code,
+                "message": message,
+                "field": field,
+                "source_position": source_position,
+                "details": {} if details is None else details,
+            }
+        },
+    )
+
+
+def _is_json_content_type(content_type: str | None) -> bool:
+    if not content_type:
+        return False
+    media_type = content_type.split(";", maxsplit=1)[0].strip().lower()
+    return media_type == "application/json"
+
+
+def create_app(
+    *,
+    limits: ComparisonLimits | None = None,
+    max_body_bytes: int = DEFAULT_MAX_BODY_BYTES,
+) -> FastAPI:
+    """Cria a instância FastAPI configurada com limites e trava de admissão."""
+    cfg_limits = DEFAULT_LIMITS if limits is None else limits
+    admission_lock = threading.Lock()
+
+    application = FastAPI(
+        title="ThreatAlign",
+        version="1.0",
+        description="Comparação local de recortes Assembly x86-64 por programação dinâmica.",
+    )
+    application.state.admission_lock = admission_lock
+    application.state.limits = cfg_limits
+    application.state.max_body_bytes = max_body_bytes
+
+    @application.get("/health")
+    async def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @application.post("/align")
+    async def align_endpoint(request: Request) -> JSONResponse:
+        # 1) Verificação do tipo de mídia antes de ler/decodificar
+        if not _is_json_content_type(request.headers.get("content-type")):
+            return _error_response(
+                status_code=415,
+                code="unsupported_media_type",
+                message="O cabeçalho Content-Type deve ser 'application/json'.",
+            )
+
+        # 2) Limite de tamanho do corpo antes da decodificação JSON
+        content_length_hdr = request.headers.get("content-length")
+        if content_length_hdr is not None:
+            try:
+                declared_len = int(content_length_hdr)
+            except ValueError:
+                declared_len = -1
+            if declared_len > max_body_bytes:
+                return _error_response(
+                    status_code=413,
+                    code="body_limit_exceeded",
+                    message=(
+                        f"O corpo da requisição excede o limite de {max_body_bytes} bytes. "
+                        "Reduza o tamanho dos recortes enviados."
+                    ),
+                    details={"limit": max_body_bytes},
+                )
+
+        chunks: list[bytes] = []
+        total_bytes = 0
+        async for chunk in request.stream():
+            total_bytes += len(chunk)
+            if total_bytes > max_body_bytes:
+                return _error_response(
+                    status_code=413,
+                    code="body_limit_exceeded",
+                    message=(
+                        f"O corpo da requisição excede o limite de {max_body_bytes} bytes. "
+                        "Reduza o tamanho dos recortes enviados."
+                    ),
+                    details={"limit": max_body_bytes},
+                )
+            chunks.append(chunk)
+
+        raw_body = b"".join(chunks)
+
+        # 3) Decodificação UTF-8 e JSON
+        try:
+            decoded = raw_body.decode("utf-8")
+            payload = json.loads(decoded)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return _error_response(
+                status_code=400,
+                code="invalid_json",
+                message="Corpo JSON ou codificação UTF-8 inválidos.",
+            )
+
+        # 4) Admissão de apenas uma comparação ativa por vez
+        if not admission_lock.acquire(blocking=False):
+            return _error_response(
+                status_code=503,
+                code="comparison_busy",
+                message="Já existe uma comparação em andamento. Tente novamente em instantes.",
+            )
+
+        try:
+            result = compare_sequences(payload, limits=cfg_limits)
+            return JSONResponse(status_code=200, content=result)
+        except ThreatAlignError as exc:
+            return JSONResponse(status_code=exc.http_status, content=exc.to_payload())
+        except Exception:
+            return _error_response(
+                status_code=500,
+                code="internal_error",
+                message="Erro interno inesperado ao processar a comparação.",
+            )
+        finally:
+            admission_lock.release()
+
+    return application
+
+
+app = create_app()

@@ -140,3 +140,85 @@ Células em **negrito** marcam o caminho ótimo reconstruído pelo traceback de 
 - Identidade: $6 / 7 \approx 85{,}71\%$
 - Cobertura: $6 / 6 = 100\%$ em $A$, $7 / 7 = 100\%$ em $B$
 - Células avaliadas: $n \cdot m = 42$; células alocadas: $(n + 1)(m + 1) = 56$
+
+---
+
+## 3. Alinhamento local — Smith–Waterman (TA-03)
+
+### 3.1 Definição de estado e casos-base
+
+Para $0 \le i \le n$ e $0 \le j \le m$, definimos $H[i, j]$ como o **maior escore possível entre todos os alinhamentos globais de sufixos** de $A[0..i)$ e $B[0..j)$, incluindo o alinhamento vazio de escore $0$. Equivalentemente, $H[i, j]$ é o maior escore de um alinhamento entre subtrechos contíguos $A[p..i)$ e $B[q..j)$ com $0 \le p \le i$ e $0 \le q \le j$.
+
+Como qualquer alinhamento pode iniciar vazio sem penalidade de flancos:
+
+$$
+H[i, 0] = 0 \quad (0 \le i \le n), \qquad H[0, j] = 0 \quad (0 \le j \le m)
+$$
+
+### 3.2 Recorrência e critério de máximo
+
+Para $1 \le i \le n$ e $1 \le j \le m$:
+
+$$
+H[i, j] = \max \begin{cases}
+0 & \text{(reinício / alinhamento vazio)} \\
+H[i - 1, j - 1] + s(a_{i-1}, b_{j-1}) & \text{(diagonal)} \\
+H[i - 1, j] + g & \text{(cima: lacuna em } B\text{)} \\
+H[i, j - 1] + g & \text{(esquerda: lacuna em } A\text{)}
+\end{cases}
+$$
+
+O escore ótimo local é:
+
+$$
+M^* = \max_{0 \le i \le n,\, 0 \le j \le m} H[i, j]
+$$
+
+- Se $M^* = 0$, não existe par de subtrechos com escore positivo: o algoritmo retorna `status = "no_positive_alignment"`, `score = 0`, `columns = []` e `intervals = {a: null, b: null}`.
+- Se $M^* > 0$, o ponto de partida $(i^*, j^*)$ do traceback é a **primeira célula em ordem de linhas** (menor $i$, e em empate menor $j$) tal que $H[i^*, j^*] = M^*$.
+
+### 3.3 Prova de corretude
+
+**Teorema 2 (Otimalidade de $H[i, j]$ e de $M^*$).** Para todos $0 \le i \le n$ e $0 \le j \le m$, $H[i, j]$ iguala o maior escore dentre todos os alinhamentos de subtrechos $A[p..i)$ e $B[q..j)$ ($0 \le p \le i, 0 \le q \le j$). Consequentemente, $M^* = \max_{i,j} H[i, j]$ iguala o maior escore dentre todos os pares de subtrechos contíguos de $A$ e $B$ (incluindo o vazio).
+
+*Demonstração por indução forte em $k = i + j$.*
+
+- **Bordas ($i = 0$ ou $j = 0$).** Como $g < 0$, qualquer coluna em um alinhamento onde um dos lados é vazio tem escore negativo. Assim, o alinhamento ótimo terminando em $(i, 0)$ ou $(0, j)$ é o alinhamento vazio de $A[i..i)$ com $B[0..0)$ (ou simetricamente), cujo escore é $0 = H[i, 0] = H[0, j]$.
+- **Passo indutivo ($i \ge 1$ e $j \ge 1$).** Suponha a afirmação válida para $(i-1, j-1)$, $(i-1, j)$ e $(i, j-1)$.
+  1. *Limite superior:* seja $\mathcal{L}^*$ um alinhamento ótimo terminando nas fronteiras $i$ e $j$. Se $\mathcal{L}^*$ for vazio, seu escore é $0 \le H[i, j]$. Caso contrário, sua última coluna é $(a_{i-1}, b_{j-1})$, $(a_{i-1}, -)$ ou $(-, b_{j-1})$, estendendo um alinhamento de subtrechos que termina em $(i-1, j-1)$, $(i-1, j)$ ou $(i, j-1)$, respectivamente. Pela hipótese de indução, o escore do prefixo desse alinhamento é limitado pelo respectivo valor de $H$, logo $\text{escore}(\mathcal{L}^*) \le H[i, j]$.
+  2. *Viabilidade:* se $H[i, j] = 0$, o alinhamento vazio atinge esse valor. Se $H[i, j] > 0$, o máximo é atingido por uma das três transições não nulas, que anexa uma coluna válida a um alinhamento ótimo do subproblema predecessor, produzindo um alinhamento de subtrechos terminando em $(i, j)$ com escore exatamente igual a $H[i, j]$.
+- **Cobertura global dos subtrechos:** todo par de subtrechos contíguos $(A[p..i), B[q..j))$ termina em alguma fronteira $(i, j)$ com $0 \le i \le n, 0 \le j \le m$. Logo, tomar o máximo de $H[i, j]$ sobre toda a matriz cobre todos os pares de subtrechos possíveis. $\blacksquare$
+
+### 3.4 Traceback local e diferenças para o global
+
+Partindo de $(i^*, j^*)$ com $H[i^*, j^*] = M^* > 0$, o traceback repete enquanto $i > 0$, $j > 0$ e $H[i, j] > 0$, escolhendo o predecessor na mesma ordem determinística (**diagonal $\to$ cima $\to$ esquerda**). Como $H[i, j] > 0$, o valor não pode ter vindo do termo $0$ da recorrência, garantindo que ao menos uma das três igualdades seja satisfeita. Ao alcançar uma célula com $H[i_0, j_0] = 0$, o laço encerra **sem emitir coluna a partir da célula zero**.
+
+A soma telescópica das colunas emitidas é $H[i^*, j^*] - H[i_0, j_0] = M^* - 0 = M^*$, e os intervalos retornados são $[i_0, i^*)$ em $A$ e $[j_0, j^*)$ em $B$.
+
+| Aspecto | Needleman–Wunsch (global) | Smith–Waterman (local) |
+|---|---|---|
+| Bordas | $D[i,0]=i\cdot g,\; D[0,j]=j\cdot g$ | $H[i,0]=0,\; H[0,j]=0$ |
+| Piso na recorrência | Sem piso (escores podem ser negativos) | Piso em $0$ ($\max(0, \dots)$) |
+| Início do traceback | Sempre $(n, m)$ | Primeira célula máxima positiva $(i^*, j^*)$ em ordem de linhas |
+| Parada do traceback | Sempre $(0, 0)$ | Primeira célula com valor $0$ |
+| Sem correspondência positiva | `status = "aligned"` (escore $\le 0$) | `status = "no_positive_alignment"`, escore $0$, intervalos `null` |
+
+### 3.5 Complexidade
+
+- **Tempo:** preenchimento da matriz em $\Theta((n + 1)(m + 1))$ (com $n \cdot m$ células internas avaliadas); busca do máximo integrada ao preenchimento sem passo extra; traceback em $O(n + m)$.
+- **Espaço:** $\Theta((n + 1)(m + 1))$ para a matriz completa e $O(n + m)$ para as colunas reconstruídas.
+
+### 3.6 Exemplo local resolvido à mão
+
+Exemplo citado nos requisitos (`RF-04`) e no roteiro de demonstração: $A = [\text{PUSH}, \text{ADD}, \text{RET}]$ e $B = [\text{NOP}, \text{ADD}, \text{MOV}]$, com pontuação padrão ($\text{match}=+2$, $\text{mismatch}=-1$, $\text{gap}=-2$):
+
+| $i \backslash j$ | $\varepsilon$ (0) | `NOP` (1) | `ADD` (2) | `MOV` (3) |
+|---|---:|---:|---:|---:|
+| $\varepsilon$ (0) | 0 | 0 | 0 | 0 |
+| `PUSH` (1) | 0 | **0** | 0 | 0 |
+| `ADD` (2) | 0 | 0 | **2** | 0 |
+| `RET` (3) | 0 | 0 | 0 | 1 |
+
+- Máximo positivo: $H[2, 2] = 2$.
+- Traceback: $(2, 2) \to (1, 1)$ via diagonal `match` (`ADD` = `ADD`, $+2$); em $(1, 1)$, $H[1, 1] = 0$, encerrando o laço.
+- Intervalos: $A[1..2)$ e $B[1..2)$; $1$ correspondência, identidade $100\%$, cobertura $1/3 \approx 33{,}3\%$ em cada lado.

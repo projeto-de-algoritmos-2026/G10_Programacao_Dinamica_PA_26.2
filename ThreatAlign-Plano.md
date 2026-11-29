@@ -1,10 +1,10 @@
 # ThreatAlign — plano de execução
 
-**Status:** proposta consolidada para aprovação da dupla.
+**Status:** plano aprovado por Lucas, com execução autorizada e decisões da TA-01 registradas.
 
 O P0 entrega uma aplicação local que compara dois recortes de instruções Assembly por alinhamento global e local. A entrega inclui traceback auditável, testes com um oráculo independente, fundamentação matemática e experimentos reproduzíveis. A comparação por texto e JSON é o caminho principal. A comparação de ELF x86-64 benignos entra no P0 se a prova de conceito cumprir os critérios da seção 5.
 
-O planejamento parte da leitura integral das 14 seções da [proposta](ThreatAlign-Proposta.md). A inspeção encontrou somente a proposta na árvore de trabalho, sem commits locais nem instruções `AGENTS.md` nos diretórios consultados. O remoto estava vazio e sem issues. A consulta pública confirmou a oferta de Projeto e Análise de Algoritmos em 2026.2. O enunciado, a rubrica e o prazo da turma ainda precisam de confirmação. [Repositório do projeto](https://github.com/projeto-de-algoritmos-2026/G10_Programacao_Dinamica_PA_26.2) · [SIGAA da UnB](https://sigaa.unb.br/sigaa/public/docente/disciplinas.jsf?siape=2346359)
+O planejamento parte das 14 seções da [proposta](ThreatAlign-Proposta.md). Na TA-01, o plano de ensino e o calendário assinados de Projeto de Algoritmos (FGA0124), do professor Maurício Serrano, confirmaram o alinhamento de sequências no módulo de programação dinâmica e o **T4 em 7 de dezembro de 2026**. O trabalho exige vídeo de cinco minutos com ambos os integrantes, entrega do link do repositório no Moodle e contribuições graduais dos dois no histórico. [Requisitos acadêmicos](docs/requisitos.md#requisitos-da-entrega-acadêmica) · [SIGAA da UnB](https://sigaa.unb.br/sigaa/public/docente/disciplinas.jsf?siape=1984262)
 
 ## 1. Decisões arquiteturais propostas
 
@@ -17,7 +17,7 @@ O planejamento parte da leitura integral das 14 seções da [proposta](ThreatAli
 | Adaptador ELF opcional | LIEF para identificar seções, Capstone para desmontar a região selecionada, em processo isolado. As dependências nativas ficam em um extra de instalação. O núcleo textual é testado sem esse extra. |
 | Estrutura mínima | `backend/algorithms/` para o núcleo, `backend/analysis/` para importação, normalização e métricas, `backend/api/` para a aplicação, `frontend/` para a tela, `backend/tests/` para testes, `datasets/`, `benchmarks/` e `docs/` para reprodução e fundamentação. Criar os diretórios conforme as issues avancem. |
 
-**Decisão acadêmica antes de fechar TA-01.** Conferir com o material da turma se o alinhamento esperado maximiza similaridade ou minimiza custo, como cobra lacunas internas e terminais e quais casos-base a apresentação deve justificar. A formulação abaixo segue a proposta, com maximização e custo linear por coluna de lacuna. Needleman–Wunsch é a entrega acadêmica central. Smith–Waterman permanece no P0 proposto como extensão cuja obrigatoriedade docente ainda está pendente. [Needleman e Wunsch](https://pubmed.ncbi.nlm.nih.gov/5420325/) · [Smith e Waterman](https://pubmed.ncbi.nlm.nih.gov/7265238/)
+**Decisão acadêmica da TA-01.** A formulação do projeto segue a proposta, com maximização e penalidade linear por coluna de lacuna, incluindo lacunas terminais no global. Needleman–Wunsch é a entrega acadêmica central. Smith–Waterman permanece no P0 por decisão do projeto. A modelagem exata vista em aula e as instruções complementares da atividade Moodle permanecem como ressalva acadêmica. [Needleman e Wunsch](https://pubmed.ncbi.nlm.nih.gov/5420325/) · [Smith e Waterman](https://pubmed.ncbi.nlm.nih.gov/7265238/)
 
 ## 2. Contrato entre núcleo, adaptadores e interface
 
@@ -76,11 +76,11 @@ Se a PoC de ELF não for aprovada, o protocolo principal usa fixtures Assembly v
 
 - Medir o núcleo isolado para ambos os algoritmos com tamanhos quadrados e retangulares crescentes. Incluir um formato perto do teto, um lado vazio, um caso aceito exatamente no limite e um caso acima dele. Manter escores e regras fixos por série, fazer aquecimento e ao menos cinco repetições, reportar mediana e faixa observada. Medir pico de memória em rodada separada e registrar o método usado e o que ele contabiliza. Publicar comandos e resultados brutos com commit, hardware, SO, versões, sementes e dimensões.
 - Usar provisoriamente `250.000` células **alocadas** por comparação, incluindo bordas. Verificar `(n+1)(m+1)` antes de alocar. Para a entrada textual, iniciar com `256 KiB` de corpo, `2.000` instruções por lado e `256` bytes por instrução. Os limites de instruções também limitam as colunas a `n+m`. Limitar a uma comparação ativa no MVP. Recusar excesso com mensagem clara e nunca cortar dados silenciosamente.
-- Calibrar o teto na máquina da apresentação com o maior caso planejado e séries adversas de dimensões. A dupla fecha um orçamento de latência e memória para essa máquina na TA-01, e TA-08 ajusta os limites configurados com os dados. O resultado da medição determina o teto final.
+- Calibrar o teto na máquina local de referência com o maior caso planejado e séries adversas de dimensões. Metas iniciais de mediana de até `2 s` para o núcleo e pico de memória residente de até `128 MiB` no benchmark. A TA-08 mede e ajusta as cotas. [Ambiente e protocolo de medição](docs/arquitetura.md#orçamento-de-referência)
 
 ## 5. Prova de conceito ELF e segurança local
 
-**Janela proposta:** uma sessão reservada do integrante B depois de fechar os contratos. Usar como ambiente de referência Linux x86-64, inclusive via WSL2 se disponível e se as cotas forem verificadas no ambiente escolhido. A confirmação da máquina de apresentação e do ambiente de compilação é parte da TA-01. A prova de conceito usa dois ELFs próprios, de fontes C pequenas versionadas, compilados com comandos fixos. Comparar uma seção executável pequena de cada arquivo com `objdump` nos mesmos limites e verificar endereços e tamanhos de instrução, considerando que a grafia do mnemônico pode variar. [Documentação ELF do LIEF](https://lief.re/doc/latest/formats/elf/index.html) · [Tutorial Python do Capstone](https://www.capstone-engine.org/lang_python.html)
+**Janela proposta:** uma sessão reservada do integrante B depois de fechar os contratos. A TA-07 valida o ambiente de compilação e isolamento Linux x86-64, inclusive via WSL2 se disponível e se as cotas forem verificadas. A prova de conceito usa dois ELFs próprios, de fontes C pequenas versionadas, compilados com comandos fixos. Comparar uma seção executável pequena de cada arquivo com `objdump` nos mesmos limites e verificar endereços e tamanhos de instrução, considerando que a grafia do mnemônico pode variar. [Documentação ELF do LIEF](https://lief.re/doc/latest/formats/elf/index.html) · [Tutorial Python do Capstone](https://www.capstone-engine.org/lang_python.html)
 
 O adaptador precisa passar pelos cinco critérios abaixo para entrar na aplicação.
 
@@ -108,7 +108,7 @@ Os identificadores são rascunhos para aprovação. Esforço relativo por integr
 | **TA-08 · P0 · Oráculo, CI e benchmark** | A · G | TA-01 para preparar, TA-02, TA-03 e TA-05 para fechar | Consolidar a suíte Pytest, o oráculo e a execução em GitHub Actions com dependências fixadas. Gerar relatório de testes em formato JUnit XML. Registrar dados brutos e resumo do benchmark no ambiente de referência e confirmar o teto com testes perto da fronteira. Medições de tempo ficam fora de asserções frágeis de CI. |
 | **TA-09 · P0 condicional · Inspeção e comparação ELF** | B · M | TA-05, TA-06 e TA-07 aprovada | Integrar inspeção, seleção da região e normalização pelo mesmo serviço. Testar dois ELFs do manifesto, equivalência de adaptação e recuperação após erros do worker. Ativar a suíte ELF apenas no ambiente validado. |
 | **TA-10 · P0 · Dataset e experimentos de utilidade** | B · M | TA-01 para preparar, TA-05 para medir, TA-09 apenas para a série via aplicação ELF | Versionar corpus, comandos e pares. Executar o protocolo em fixtures e registrar tabelas com os três modos. Reexecutar com ELF se disponível. Explicar pelo menos um caso que ilustre a limitação da normalização ou cobertura. |
-| **TA-11 · P0 · Revisão cruzada e entrega** | Dupla · M | TA-06, TA-08, TA-10 e decisão TA-07 | Conferir a relação dos requisitos com testes e demais evidências. Publicar no README o índice dos artefatos da versão entregue. Reproduzir em ambiente limpo, revisar provas, testar a interface, validar resultados e ensaiar a apresentação. Se TA-09 entrar na apresentação, exigir seu aceite antes do ensaio final. |
+| **TA-11 · P0 · Revisão cruzada e entrega** | Dupla · M | TA-06, TA-08, TA-10 e decisão TA-07 | Conferir a relação dos requisitos com testes e demais evidências. Publicar no README o índice dos artefatos da versão entregue. Reproduzir em ambiente limpo, revisar provas, testar a interface e validar resultados. Gravar o vídeo de cinco minutos com ambos, conferir os commits da dupla e entregar o link do repositório da organização na atividade do Moodle. Se TA-09 entrar na apresentação, exigir seu aceite antes do ensaio final. |
 | **TA-12 · P1 · Laboratório visual** | A · M | P0 aceito | Exibir matriz pequena e passos do traceback da execução real. Uma fixture compara os passos exibidos ao resultado do núcleo. Fixar orçamento visual próprio. |
 | **TA-13 · P1 · Relatório JSON exportável** | B · M | P0 aceito | Exportar entradas ou referências suficientes para reproduzir, recortes, parâmetros, versões, métricas, colunas e limitações em esquema versionado. Uma reexecução a partir do relatório reproduz os campos determinísticos. HTML/Markdown fica opcional. |
 | **TA-14 · P1 · PE x86-64** | B · M | P0 aceito e adaptador nativo validado | Adicionar PE com fixture benigna, testes de região e os mesmos critérios de isolamento e metadados aplicados ao ELF. |
@@ -144,7 +144,7 @@ Os artefatos P0 são produzidos junto das issues que geram a informação ou evi
 | **Registro da prova de conceito ELF** · `docs/poc-elf.md` | B produz ao encerrar TA-07. A confere a evidência. | Registra comandos, ambiente, seções testadas, resultado da comparação independente, cotas e decisão de integrar ou adiar. O registro inclui o motivo de eventual adiamento. |
 | **Dataset e manifesto de reprodução** · `datasets/` | B prepara na TA-10, com fontes C benignas, fixtures, comandos e manifesto. | Cada par identifica origem, região, configuração de compilação e hashes dos arquivos usados. A dupla consegue localizar ou regenerar os dados usados nos experimentos. |
 | **Resultados experimentais e benchmarks** · `docs/resultados.md` e dados brutos em formato tabular | A gera benchmark e metadados de ambiente na TA-08. B gera os resultados de utilidade na TA-10. | Tabelas e gráficos podem ser rastreados aos dados brutos, ao commit e aos parâmetros. O documento registra os resultados observados e as limitações. |
-| **Documentação de uso e demonstração** · `README.md` e `docs/demonstracao.md` | B monta o guia e o roteiro. A valida instalação, testes e reprodução em ambiente limpo na TA-11. | O README indica como instalar, executar, testar e repetir os experimentos. O roteiro lista entradas, resultados esperados e o fluxo alternativo da demonstração se ELF for adiado. Acrescentar os formatos de apresentação exigidos pela rubrica quando confirmados. |
+| **Documentação de uso e demonstração** · `README.md` e `docs/demonstracao.md` | B monta o guia e o roteiro. A valida instalação, testes e reprodução em ambiente limpo na TA-11. | O README indica como instalar, executar, testar e repetir os experimentos. O roteiro do vídeo de cinco minutos prevê a participação dos dois integrantes, entradas e resultados esperados e o fluxo alternativo se ELF for adiado. |
 
 Na TA-11, o README referencia os documentos, os comandos de geração e a execução de CI que validou o commit entregue. A revisão segue o caminho **requisito → issue → teste ou evidência**, usando o próprio documento de requisitos. A exportação JSON de uma comparação para o usuário segue como artefato do produto em P1, na TA-13.
 
@@ -158,14 +158,15 @@ O P0 está pronto para a entrega quando todos os itens abaixo tiverem evidência
 - O sistema recusa entradas inválidas ou acima dos limites configurados com mensagem utilizável e prova que o teto foi aplicado antes da alocação. O benchmark e o experimento de utilidade apresentam resultados medidos, comandos e ambiente.
 - A dupla registra o parecer da PoC e consegue demonstrar o caminho textual em qualquer caso. Quando a interface oferecer ELF, TA-09 está aceita no ambiente de referência.
 - O README referencia os artefatos P0. A partir dos IDs do documento de requisitos, a dupla consegue localizar os testes ou evidências correspondentes e a execução de CI do commit entregue.
+- O fechamento acadêmico inclui vídeo de cinco minutos com os dois integrantes, histórico com contribuições graduais de ambos e envio do link do repositório na atividade T4 do Moodle. O calendário marca o T4 para **07/12/2026**.
 
-**Roteiro.** Abrir o caso da inserção de `NOP` e explicar as seis correspondências com escore 10, identidade de 85,7% e cobertura total. Mostrar uma matriz pequena anotada e seguir seu traceback. Alternar global e local no caso em que apenas `ADD` coincide e ler em conjunto os 100% de identidade e a cobertura de 1/3. Mostrar o efeito dos modos de normalização em um par benigno e, se TA-09 tiver sido aceita, selecionar duas seções ELF e conferir as origens. Encerrar com prova, oráculo, gráfico ou tabela de desempenho e principais limitações experimentais. Mostrar a exportação se TA-13 tiver sido aceita.
+**Roteiro de cinco minutos.** A apresenta o problema e mostra a programação dinâmica com uma matriz pequena até `1:45`. Usa a inserção de `NOP` para explicar o escore 10, a identidade de 85,7% e a cobertura total. B demonstra global e local até `3:15` com o caso em que apenas `ADD` coincide e explica por que os 100% de identidade aparecem junto de cobertura de 1/3. Até `4:30`, B mostra o efeito da normalização em um par benigno e os resultados medidos. Se ELF tiver sido aceito, as duas seções podem ser o par dessa etapa. Até `5:00`, a dupla resume a evidência de corretude e a principal limitação observada.
 
 ## 9. Riscos e decisões pendentes
 
 | Risco | Efeito | Tratamento e responsável |
 |---|---|---|
-| Divergência da formulação ensinada | O trabalho pode resolver uma variante diferente da exigida | Conferir enunciado, escore/custo, lacunas e rubrica na TA-01. Ajustar o contrato antes de fixar as provas. **Dupla** |
+| Divergência da formulação ensinada | A atividade pode especificar variante diferente | Preservar a ressalva da TA-01. Se o material da turma exigir outra variante, revisar recorrência, prova e fixtures em conjunto. **Dupla** |
 | Traceback ou métrica incorreta em empates e vazios | Escore aparentemente correto com evidência inconsistente | Oráculo independente, reexecução do escore, testes de ordem e intervalos e fixtures de empate. **A** |
 | Estouro de memória ou resposta grande | Runtime instável perto do limite ou com entradas muito assimétricas | Cotas combinadas, validação pré-alocação, benchmark de borda e teste de recuperação. **A** |
 | Parsing nativo instável, parcial ou indisponível | Extração imprecisa, falha de demonstração ou uso excessivo de recursos | Janela fixa, comparação independente, isolamento verificável e caminho textual preparado desde o início. **B** |
@@ -173,16 +174,10 @@ O P0 está pronto para a entrega quando todos os itens abaixo tiverem evidência
 | Compilação e ambiente mudam os dados | Experimentos difíceis de reproduzir ou comparar | Manifesto com versões, parâmetros de compilação, regiões e hashes. Fixar versões usadas no ambiente de referência. **B** |
 | Acoplamento e carga desequilibrada | Atraso por espera da API ou por disputa de arquivos | Interface começa com fixtures, A prepara CI e oráculo, B reserva janela ELF, revisão cruzada desde o primeiro PR. Se a janela apertar, preservar as evidências P0 antes de puxar P1. **Dupla** |
 
-## 10. Parecer dos três papéis e aprovação
+## 10. Parecer dos três papéis e fechamento da TA-01
 
 - **Planejador.** Definiu o fluxo mínimo, contratos de integração, condições da PoC, backlog e duas frentes de trabalho.
 - **Revisor.** Conferiu a formulação e o traceback. Pediu distinção entre zero global e ausência local, oráculo enumerativo, limites para entradas assimétricas e evidência de isolamento e cobertura da região ELF. Os ajustes estão incorporados nas seções 2 a 5.
 - **Aprovador.** Consolidou o P0 textual com auditoria pela própria resposta da aplicação, a exportação em P1 e o aceite separado do adaptador ELF. O parecer é favorável à submissão do plano para decisão da dupla.
 
-**Confirmações para a aprovação da dupla**
-
-1. Qual é o enunciado ou rubrica vigente, incluindo formulação de alinhamento ensinada, entregáveis e prazo da apresentação?
-2. Quem assume A e B, qual é a disponibilidade de cada integrante e qual máquina será usada na demonstração? Há ambiente Linux x86-64 disponível para validar a PoC?
-3. A dupla aprova a arquitetura, o P0 proposto com Smith–Waterman, a janela de uma sessão para a PoC e a entrega por texto/JSON caso ELF seja adiado?
-
-A implementação e a publicação das issues ficam pendentes da aprovação da dupla.
+Lucas aprovou o plano e a execução da TA-01 foi autorizada. Os [requisitos](docs/requisitos.md), a [arquitetura](docs/arquitetura.md), o [contrato](docs/contratos.md) e a [fixture de referência](backend/tests/fixtures/ta01-align.json) formam a base das próximas issues. A TA-01 registra as regras acadêmicas verificadas, as ressalvas sobre a formulação de aula e a atividade Moodle e as metas iniciais do ambiente de gravação. A validação ELF segue na TA-07 e as medições na TA-08.

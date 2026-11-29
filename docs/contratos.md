@@ -1,0 +1,93 @@
+# ThreatAlign — contratos de comparação
+
+**TA-01 · Versão inicial `1.0`.** Este contrato orienta os [requisitos](requisitos.md), a [arquitetura](arquitetura.md) e a integração em TA-05 e TA-06. Alterações nos campos, nas regras de tokenização ou nos desempates exigem revisão conjunta e atualização dos exemplos.
+
+## Requisição HTTP
+
+`POST /align` recebe `Content-Type: application/json` em UTF-8, na mesma origem da interface. O objeto tem os campos abaixo. Campos desconhecidos geram erro. O arquivo JSON eventualmente escolhido na interface é convertido em um array antes do envio da requisição.
+
+| Campo | Tipo e regra |
+|---|---|
+| `a`, `b` | Objetos independentes discriminados por `format`. Cada lado contém apenas `format` e `content`. |
+| `a.format`, `b.format` | `text` ou `json`. |
+| `a.content`, `b.content` | Para `text`, uma string com instruções separadas por linhas LF ou CRLF. Para `json`, um array de strings, com uma instrução por elemento. `""` e `[]` são sequências vazias válidas. |
+| `algorithm` | `needleman_wunsch` ou `smith_waterman`. Obrigatório. |
+| `normalization` | `literal`, `operand_types` ou `opcode`. Obrigatório. |
+| `scoring` | Objeto opcional. Quando omitido, aplica `{"match":2,"mismatch":-1,"gap":-2}`. Quando presente, exige os três campos, com inteiros JSON nos intervalos `match` de `1` a `100`, `mismatch` de `-100` a `0` e `gap` de `-100` a `-1`. |
+
+### Instruções, posições e tokens
+
+O dialeto de entrada é `x86-64-intel`. Cada registro interno preserva índice no recorte, texto original da instrução, posição na fonte, mnemônico, tipos de operandos quando classificados e endereço quando disponível. O índice no recorte começa em zero e é contíguo após a importação. `source_position.line` começa em um para texto. `source_position.element_index` começa em zero para JSON.
+
+- Texto ignora linhas vazias e linhas apenas com comentários. JSON exige uma instrução por elemento e recusa elementos vazios, compostos apenas por comentários ou com quebras de linha. Em ambos os formatos, `;` inicia comentário até o fim da linha. `original` preserva a linha ou o elemento exatamente como foi fornecido, excluindo o separador de linha no formato texto.
+- O trecho antes do comentário tem um mnemônico formado por uma letra ASCII seguida por letras ou dígitos ASCII. Espaço ou tabulação separa o mnemônico dos operandos. Aceitar até um prefixo explícito da lista `LOCK`, `REP`, `REPE`, `REPZ`, `REPNE`, `REPNZ`, antes do mnemônico. Colagem de linhas de desmontagem com endereços, rótulos e diretivas exige remoção desses elementos antes da importação. A gramática descreve o recorte textual, sem validar se a instrução seria montável.
+- As vírgulas em nível externo separam operandos, e os colchetes precisam estar balanceados. Operando vazio ou delimitadores desbalanceados geram `invalid_instruction`. Um mnemônico sozinho é válido, inclusive para fixtures educacionais compostas por opcodes.
+
+| Modo | Regra para gerar o token |
+|---|---|
+| `literal` | Remover o comentário, aparar espaço e tabulação das extremidades, converter letras ASCII para maiúsculas e reduzir sequências internas de espaço ou tabulação a um espaço. Padronizar cada vírgula externa com um espaço depois e nenhum antes. Preservar o prefixo, os operandos e sua grafia restante. |
+| `operand_types` | Converter o mnemônico para maiúsculas e acrescentar os tipos em ordem, separados por `, `. O prefixo explícito é descartado. Um operando fora das classes abaixo gera `unsupported_operand` com posição e índice de operando. |
+| `opcode` | Produzir somente o mnemônico em maiúsculas, após reconhecer eventual prefixo. A classificação dos operandos é dispensada. |
+
+#### Classes do modo tipado
+
+- `REG` cobre os registradores de uso geral Intel, incluindo variantes de 8, 16, 32 e 64 bits, `R8` a `R15` com variantes `B`, `W` e `D`, `IP`/`EIP`/`RIP`, registradores de segmento (`CS`, `DS`, `ES`, `FS`, `GS`, `SS`) e vetoriais `XMM0` a `XMM31`, `YMM0` a `YMM31` e `ZMM0` a `ZMM31`. As grafias são reconhecidas sem distinção de caixa.
+- `IMM` cobre inteiros decimais ou hexadecimais com prefixo `0x`, com sinal `+` ou `-` opcional junto do número.
+- `MEM` cobre um par externo de colchetes com conteúdo não vazio, precedido opcionalmente por tamanho `BYTE`, `WORD`, `DWORD`, `QWORD`, `XMMWORD`, `YMMWORD` ou `ZMMWORD` seguido de `PTR`, e por um registrador de segmento seguido de `:`. A expressão interna preserva sua grafia no original. A classificação verifica a forma delimitada e a ausência de colchetes aninhados.
+- Cada instrução válida gera um token. Em `MOV EAX, 10` e `MOV EBX, 20`, os tokens tipados são ambos `MOV REG, IMM`. Em `CALL alvo`, `alvo` é aceito como texto nos modos literal e opcode. No modo tipado produz `unsupported_operand`.
+
+## Contrato do núcleo
+
+O núcleo recebe duas sequências ordenadas de tokens e os três escores inteiros. O serviço escolhe o algoritmo e mede a chamada. O núcleo retorna o escore ótimo, o status, colunas em ordem de exibição, intervalos dos dois lados e contagens de células. Índices e intervalos se referem aos mesmos recortes usados pela API.
+
+- Cada coluna é `match` (dois tokens iguais), `substitution` (dois diferentes) ou `gap` (um token presente). O `gap` tem exatamente um índice `null`. Índices presentes crescem estritamente em cada lado e são contíguos dentro do intervalo consumido.
+- Usar a formulação do [plano](../ThreatAlign-Plano.md#3-fundamento-matemático-e-critérios-do-núcleo). Desempatar predecessores ótimos pela ordem diagonal, cima e esquerda. O global parte do canto final e chega à origem. O local começa no primeiro máximo positivo em ordem de linhas e encerra antes de emitir coluna de uma célula zero.
+- No global, o status é `aligned` mesmo com escore zero, negativo ou ambos os lados vazios. Um recorte consumido vazio tem intervalo `{ "start": 0, "end": 0 }`. No local com máximo zero, o status é `no_positive_alignment`, com escore zero, intervalos `null` e zero colunas.
+
+## Resposta de comparação
+
+HTTP `200` com `application/json` nos dois status de alinhamento. Os campos abaixo são obrigatórios.
+
+| Campo | Tipo e regra |
+|---|---|
+| `contract_version`, `algorithm_version`, `normalization_version` | Strings. Versões iniciais `"1.0"`, `"1"` e `"1"`. |
+| `algorithm`, `normalization`, `scoring` | Configuração efetivamente aplicada, incluindo os defaults de pontuação. |
+| `status`, `score` | `aligned` ou `no_positive_alignment`, com escore inteiro. |
+| `inputs.a`, `inputs.b` | Cada lado contém `format`, `dialect`, `sha256`, `length` e `instructions`. O digest usa SHA-256 do array JSON compacto dos valores `original` na ordem do recorte, em UTF-8, sem escape adicional de caracteres não ASCII. Usar separadores `,` e `:` sem espaços e sem newline final. Representar o digest como 64 caracteres hexadecimais minúsculos. `length` é o número de registros. |
+| `inputs.*.instructions[]` | Objeto com `index` inteiro, `original` e `token` strings, `source_position` com uma única coordenada textual, e `address` igual a `null` no fluxo textual. |
+| `columns[]` | Objeto com `operation`, `a_index` e `b_index`. Índices presentes apontam para `inputs.a.instructions` e `inputs.b.instructions`. |
+| `intervals.a`, `intervals.b` | Objeto `{ "start": inteiro, "end": inteiro }` com início inclusivo e fim exclusivo, ou `null` nos casos sem alinhamento local positivo. |
+| `metrics` | `matches`, `substitutions` e `gaps` são contagens por operação. `identity` é correspondências divididas por todas as colunas. `coverage_a` e `coverage_b` são tokens consumidos divididos pelo tamanho original de cada recorte. Razões ficam entre `0` e `1`. Denominador zero produz `null`. |
+| `algorithm_stats` | `cells_evaluated = n*m` conta estados internos. `cells_allocated = (n+1)*(m+1)` inclui bordas. `elapsed_ms` é número finito e não negativo e mede a execução do núcleo, incluindo o traceback. |
+
+O serviço calcula contagens e razões a partir das colunas. A interface exibe identidade e coberturas como porcentagens e usa os índices para mostrar os originais. Para auditoria, o resultado mantém os dois recortes completos, inclusive flancos fora de um alinhamento local.
+
+## Limites e erros
+
+Cotas iniciais configuráveis para o fluxo textual. A TA-08 calibra os valores usando o [ambiente e as metas de tempo e memória](arquitetura.md#orçamento-de-referência).
+
+| Limite | Valor inicial | Verificação |
+|---|---|---|
+| Corpo HTTP | `262144` bytes (`256 KiB`) | Antes da decodificação de JSON, contando bytes efetivamente recebidos. |
+| Instruções por lado | `2000` | Durante a importação. |
+| Bytes por instrução | `256` em UTF-8 | Antes de normalizar, sobre o original de uma instrução aceita sintaticamente como candidata, incluindo espaços e comentário. |
+| Células de matriz | `250000` | Antes de executar o núcleo. A fronteira é inclusiva. Por exemplo, `499 × 499` tokens usam `250000` células e `500 × 499` usam `250500`. |
+| Comparações ativas | `1` | Admissão pelo serviço HTTP antes de executar o trabalho de comparação. |
+
+Falhas de transporte, validação e execução usam `{ "error": { "code": string, "message": string, "field": string ou null, "source_position": objeto ou null, "details": objeto } }`. A mensagem é em português. `field` usa um caminho como `a.content` ou `scoring.gap`. Clientes podem decidir o tratamento usando `code`.
+
+| HTTP | Código | Quando ocorre |
+|---|---|---|
+| `400` | `invalid_json` | Corpo JSON ou codificação UTF-8 inválidos. |
+| `413` | `body_limit_exceeded` | Corpo acima do teto. `details` contém `limit`. |
+| `415` | `unsupported_media_type` | Corpo com tipo diferente de JSON. |
+| `422` | `invalid_request`, `invalid_scoring`, `invalid_instruction`, `unsupported_operand` | Envelope, pontuação, instrução ou operando fora do contrato. Para `unsupported_operand`, `details.operand_index` começa em zero. |
+| `422` | `instruction_count_limit_exceeded`, `instruction_size_limit_exceeded`, `cell_limit_exceeded` | Recorte acima de uma cota após aceitar o envelope. `details` contém `requested` e `limit`. No excesso de células, inclui também `n` e `m`. A mensagem indica como reduzir o recorte. |
+| `503` | `comparison_busy` | Já existe uma comparação ativa. A interface pode tentar novamente depois. |
+| `500` | `internal_error` | Falha inesperada, sem detalhes internos na resposta. |
+
+## Exemplos e extensão ELF
+
+A [fixture JSON da TA-01](../backend/tests/fixtures/ta01-align.json) tem requisição, código HTTP e corpo esperado para a inserção global de `NOP`, ausência de alinhamento local e operando tipado inválido. As respostas de sucesso omitem `algorithm_stats.elapsed_ms` das comparações exatas. O teste deve verificar seu tipo e intervalo separadamente.
+
+Na TA-09, o adaptador ELF pode produzir o mesmo formato canônico com `format: "elf"`, `source_position: null` e `address` em hexadecimal minúsculo com prefixo `0x`. A proveniência inclui o SHA-256 do arquivo, arquitetura, nome e índice da seção, faixa de endereços e contagens de bytes e instruções. O transporte para inspeção e seleção da região, bem como seus erros de arquivo, arquitetura e região, será detalhado após o aceite da TA-07.

@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ThreatAlign — Alinhamento de Instruções Assembly x86-64</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">TA</span>
+        <div>
+          <h1>ThreatAlign</h1>
+          <p class="subtitle">Comparação estrutural de instruções Intel x86-64 por programação dinâmica</p>
+        </div>
+      </div>
+      <div class="presets" role="group" aria-label="Exemplos rápidos do contrato">
+        <span class="presets-label">Exemplos:</span>
+        <button type="button" class="btn-chip" data-preset="global_nop">Global · Inserção NOP</button>
+        <button type="button" class="btn-chip" data-preset="local_add">Local · Trecho ADD</button>
+        <button type="button" class="btn-chip" data-preset="local_none">Local · Sem positivo</button>
+        <button type="button" class="btn-chip" data-preset="error_operand">Erro · Operando inválido</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <form id="compare-form" novalidate>
+      <section class="inputs-grid" aria-label="Recortes de entrada">
+        <article class="panel">
+          <div class="panel-header">
+            <h2>Recorte A</h2>
+            <div class="panel-controls">
+              <label class="inline-field" for="format-a">
+                <span>Formato</span>
+                <select id="format-a" name="format-a">
+                  <option value="text">Texto (Assembly)</option>
+                  <option value="json">JSON (array de strings)</option>
+                </select>
+              </label>
+              <label class="btn-file">
+                Carregar arquivo
+                <input id="file-a" type="file" accept=".txt,.asm,.s,.json" />
+              </label>
+            </div>
+          </div>
+          <textarea
+            id="content-a"
+            name="content-a"
+            rows="9"
+            spellcheck="false"
+            aria-label="Instruções do Recorte A"
+            placeholder="Cole instruções Intel x86-64 (uma por linha) ou um array JSON de strings"
+          ></textarea>
+        </article>
+
+        <article class="panel">
+          <div class="panel-header">
+            <h2>Recorte B</h2>
+            <div class="panel-controls">
+              <label class="inline-field" for="format-b">
+                <span>Formato</span>
+                <select id="format-b" name="format-b">
+                  <option value="text">Texto (Assembly)</option>
+                  <option value="json">JSON (array de strings)</option>
+                </select>
+              </label>
+              <label class="btn-file">
+                Carregar arquivo
+                <input id="file-b" type="file" accept=".txt,.asm,.s,.json" />
+              </label>
+            </div>
+          </div>
+          <textarea
+            id="content-b"
+            name="content-b"
+            rows="9"
+            spellcheck="false"
+            aria-label="Instruções do Recorte B"
+            placeholder="Cole instruções Intel x86-64 (uma por linha) ou um array JSON de strings"
+          ></textarea>
+        </article>
+      </section>
+
+      <section class="panel params-panel" aria-label="Parâmetros da comparação">
+        <div class="params-grid">
+          <label class="field" for="algorithm">
+            <span>Algoritmo</span>
+            <select id="algorithm" name="algorithm">
+              <option value="needleman_wunsch">Needleman–Wunsch (Global)</option>
+              <option value="smith_waterman">Smith–Waterman (Local)</option>
+            </select>
+          </label>
+
+          <label class="field" for="normalization">
+            <span>Normalização</span>
+            <select id="normalization" name="normalization">
+              <option value="operand_types">Opcode + tipos de operandos</option>
+              <option value="literal">Literal</option>
+              <option value="opcode">Somente opcode</option>
+            </select>
+          </label>
+
+          <label class="field field-num" for="score-match">
+            <span>Match (1..100)</span>
+            <input id="score-match" type="number" min="1" max="100" step="1" value="2" />
+          </label>
+
+          <label class="field field-num" for="score-mismatch">
+            <span>Mismatch (-100..0)</span>
+            <input id="score-mismatch" type="number" min="-100" max="0" step="1" value="-1" />
+          </label>
+
+          <label class="field field-num" for="score-gap">
+            <span>Gap (-100..-1)</span>
+            <input id="score-gap" type="number" min="-100" max="-1" step="1" value="-2" />
+          </label>
+
+          <div class="submit-wrap">
+            <button id="btn-compare" type="submit" class="btn-primary">Comparar recortes</button>
+          </div>
+        </div>
+      </section>
+    </form>
+
+    <section id="error-box" class="error-box hidden" role="alert" aria-live="assertive">
+      <div class="error-header">
+        <span id="error-code" class="badge badge-error"></span>
+        <strong id="error-message"></strong>
+      </div>
+      <div id="error-meta" class="error-meta"></div>
+    </section>
+
+    <section id="result-section" class="results hidden" aria-live="polite">
+      <div class="summary-bar panel">
+        <div class="summary-title">
+          <h2>Resultado do alinhamento</h2>
+          <span id="res-status" class="badge"></span>
+        </div>
+        <div id="res-params" class="params-summary"></div>
+      </div>
+
+      <div class="metrics-grid">
+        <div class="metric-card">
+          <span class="metric-label">Escore ótimo</span>
+          <strong id="m-score" class="metric-value">—</strong>
+        </div>
+        <div class="metric-card">
+          <span class="metric-label">Identidade</span>
+          <strong id="m-identity" class="metric-value">—</strong>
+        </div>
+        <div class="metric-card">
+          <span class="metric-label">Cobertura A</span>
+          <strong id="m-cov-a" class="metric-value">—</strong>
+        </div>
+        <div class="metric-card">
+          <span class="metric-label">Cobertura B</span>
+          <strong id="m-cov-b" class="metric-value">—</strong>
+        </div>
+        <div class="metric-card">
+          <span class="metric-label">Recorte alinhado A</span>
+          <strong id="m-int-a" class="metric-value metric-mono">—</strong>
+        </div>
+        <div class="metric-card">
+          <span class="metric-label">Recorte alinhado B</span>
+          <strong id="m-int-b" class="metric-value metric-mono">—</strong>
+        </div>
+        <div class="metric-card">
+          <span class="metric-label">Operações (M / S / G)</span>
+          <strong id="m-ops" class="metric-value metric-mono">—</strong>
+        </div>
+        <div class="metric-card">
+          <span class="metric-label">Núcleo (células / tempo)</span>
+          <strong id="m-stats" class="metric-value metric-mono">—</strong>
+        </div>
+      </div>
+
+      <article class="panel">
+        <div class="panel-header">
+          <h3>Alinhamento coluna a coluna</h3>
+          <span id="columns-count" class="muted"></span>
+        </div>
+        <div id="empty-alignment-msg" class="empty-state hidden">
+          Nenhuma coluna emitida (sem alinhamento positivo ou entradas vazias).
+        </div>
+        <div id="table-wrap" class="table-wrap">
+          <table class="align-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Operação</th>
+                <th>Pos. A</th>
+                <th>Original A</th>
+                <th>Token A</th>
+                <th>Pos. B</th>
+                <th>Original B</th>
+                <th>Token B</th>
+              </tr>
+            </thead>
+            <tbody id="columns-tbody"></tbody>
+          </table>
+        </div>
+      </article>
+
+      <article class="panel audit-panel">
+        <div class="panel-header">
+          <h3>Trilha de auditoria e recortes completos</h3>
+          <span id="audit-versions" class="muted"></span>
+        </div>
+        <div class="audit-grid">
+          <div>
+            <h4>Recorte A (<span id="audit-len-a">0</span> instruções)</h4>
+            <p class="hash-line">SHA-256: <code id="audit-sha-a"></code></p>
+            <ol id="audit-list-a" class="seq-list"></ol>
+          </div>
+          <div>
+            <h4>Recorte B (<span id="audit-len-b">0</span> instruções)</h4>
+            <p class="hash-line">SHA-256: <code id="audit-sha-b"></code></p>
+            <ol id="audit-list-b" class="seq-list"></ol>
+          </div>
+        </div>
+      </article>
+    </section>
+  </main>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

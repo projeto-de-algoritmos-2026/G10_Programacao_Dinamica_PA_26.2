@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import json
 import math
@@ -10,12 +11,14 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.types import Message, Scope
 
 from backend.analysis import ComparisonLimits
 from backend.analysis import service as service_module
 from backend.api import create_app
 
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "ta01-align.json"
+ALGORITHMS = ("needleman_wunsch", "smith_waterman")
 
 
 @pytest.fixture()
@@ -40,7 +43,7 @@ def test_ta01_fixtures_end_to_end(client: TestClient) -> None:
             assert body == case["expected_response"], case["case"]
 
 
-@pytest.mark.parametrize("algorithm", ["needleman_wunsch", "smith_waterman"])
+@pytest.mark.parametrize("algorithm", ALGORITHMS)
 @pytest.mark.parametrize("normalization", ["literal", "operand_types", "opcode"])
 @pytest.mark.parametrize(
     ("fmt_a", "fmt_b"),
@@ -84,45 +87,167 @@ def test_matrix_of_algorithms_normalizations_and_formats(
         assert data["metrics"]["substitutions"] == 1
 
 
-def test_cell_limit_boundary_accepted_and_exceeded_before_allocation(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("algorithm", ALGORITHMS)
+@pytest.mark.parametrize("normalization", ["literal", "operand_types", "opcode"])
+def test_text_and_json_produce_the_same_alignment(
+    client: TestClient, algorithm: str, normalization: str
 ) -> None:
-    # Limite pequeno configurável para testar a fronteira exata e pré-alocação
-    app = create_app(limits=ComparisonLimits(max_cells=16))  # 3x3 -> (3+1)*(3+1)=16 aceito; 4x3 -> 20 recusado
-    client = TestClient(app)
+    a = ["PUSH RBP", "ADD EAX, 5", "RET"]
+    b = ["PUSH RBP", "NOP", "ADD EAX, 5", "RET"]
+    payload = _opcode_request(a, b, algorithm)
+    payload["normalization"] = normalization
+    json_response = client.post("/align", json=payload)
+    payload["a"] = {"format": "text", "content": "\n".join(a)}
+    payload["b"] = {"format": "text", "content": "\n".join(b)}
+    text_response = client.post("/align", json=payload)
 
-    ok_resp = client.post(
-        "/align",
-        json={
-            "a": {"format": "json", "content": ["NOP", "NOP", "NOP"]},
-            "b": {"format": "json", "content": ["NOP", "NOP", "NOP"]},
-            "algorithm": "needleman_wunsch",
-            "normalization": "opcode",
-        },
-    )
-    assert ok_resp.status_code == 200
-    assert ok_resp.json()["algorithm_stats"]["cells_allocated"] == 16
+    assert json_response.status_code == text_response.status_code == 200
+    encoded, pasted = json_response.json(), text_response.json()
+    for field in ("status", "score", "columns", "intervals", "metrics"):
+        assert encoded[field] == pasted[field]
 
-    # Garante que o núcleo NÃO é chamado quando o teto é excedido
-    def _must_not_run(*args, **kwargs):
-        raise AssertionError("O núcleo não deve ser invocado acima do teto de células.")
 
-    monkeypatch.setattr(service_module, "align_global", _must_not_run)
-    monkeypatch.setattr(service_module, "align_local", _must_not_run)
+def _opcode_request(a: list[str], b: list[str], algorithm: str = "needleman_wunsch") -> dict:
+    return {
+        "a": {"format": "json", "content": a},
+        "b": {"format": "json", "content": b},
+        "algorithm": algorithm,
+        "normalization": "opcode",
+    }
 
-    err_resp = client.post(
-        "/align",
-        json={
-            "a": {"format": "json", "content": ["NOP", "NOP", "NOP", "NOP"]},
-            "b": {"format": "json", "content": ["NOP", "NOP", "NOP"]},
-            "algorithm": "needleman_wunsch",
-            "normalization": "opcode",
-        },
-    )
+
+@pytest.mark.parametrize("algorithm", ALGORITHMS)
+@pytest.mark.parametrize(
+    ("n", "m", "cells"),
+    [(498, 500, 249_999), (499, 499, 250_000), (1999, 124, 250_000), (124, 1999, 250_000)],
+)
+def test_default_cell_limit_accepts_its_boundary(
+    client: TestClient, algorithm: str, n: int, m: int, cells: int
+) -> None:
+    response = client.post("/align", json=_opcode_request(["NOP"] * n, ["NOP"] * m, algorithm))
+    assert response.status_code == 200
+    stats = response.json()["algorithm_stats"]
+    assert stats["cells_allocated"] == cells
+    assert stats["cells_evaluated"] == n * m
+
+
+@pytest.mark.parametrize("algorithm", ALGORITHMS)
+@pytest.mark.parametrize(
+    ("n", "m", "cells"),
+    [(128, 1937, 250_002), (500, 499, 250_500), (2000, 124, 250_125), (124, 2000, 250_125)],
+)
+def test_default_cell_limit_rejects_before_allocation_and_recovers(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, algorithm: str, n: int, m: int, cells: int
+) -> None:
+    def must_not_run(*args, **kwargs):
+        pytest.fail("A cota de células deve ser aplicada antes da normalização e do núcleo.")
+
+    with monkeypatch.context() as guard:
+        guard.setattr(service_module, "normalize_sequence", must_not_run)
+        guard.setattr(service_module, "align_global", must_not_run)
+        guard.setattr(service_module, "align_local", must_not_run)
+        err_resp = client.post(
+            "/align", json=_opcode_request(["NOP"] * n, ["NOP"] * m, algorithm)
+        )
     assert err_resp.status_code == 422
     err = err_resp.json()["error"]
     assert err["code"] == "cell_limit_exceeded"
-    assert err["details"] == {"requested": 20, "limit": 16, "n": 4, "m": 3}
+    assert err["details"] == {"requested": cells, "limit": 250_000, "n": n, "m": m}
+    recovery = client.post("/align", json=_opcode_request(["NOP"], ["NOP"], algorithm))
+    assert recovery.status_code == 200
+
+
+def test_configured_cell_limit_takes_precedence() -> None:
+    client = TestClient(create_app(limits=ComparisonLimits(max_cells=16)))
+    ok = client.post("/align", json=_opcode_request(["NOP"] * 3, ["NOP"] * 3))
+    assert ok.status_code == 200
+    assert ok.json()["algorithm_stats"]["cells_allocated"] == 16
+
+    error = client.post("/align", json=_opcode_request(["NOP"] * 4, ["NOP"] * 3))
+    assert error.status_code == 422
+    assert error.json()["error"]["details"] == {"requested": 20, "limit": 16, "n": 4, "m": 3}
+
+
+def test_default_body_limit_is_inclusive(client: TestClient) -> None:
+    body = json.dumps(_opcode_request([], [])).encode("utf-8").ljust(262_144)
+    headers = {"Content-Type": "application/json"}
+    ok = client.post("/align", content=body, headers=headers)
+    assert ok.status_code == 200
+
+    # Um byte torna o JSON inválido e excede a cota. O primeiro erro deve ser 413.
+    error = client.post("/align", content=body + b"x", headers=headers)
+    assert error.request.headers["content-length"] == "262145"
+    assert error.status_code == 413
+    assert error.json()["error"]["code"] == "body_limit_exceeded"
+    assert error.json()["error"]["details"] == {"limit": 262_144}
+
+
+def test_default_body_limit_counts_multiple_asgi_messages() -> None:
+    app = create_app()
+    body = json.dumps(_opcode_request([], [])).encode("utf-8").ljust(262_144)
+    first, second = body[:131_072], body[131_072:]
+
+    async def post(final_chunk: bytes) -> list[Message]:
+        scope: Scope = {
+            "type": "http",
+            "http_version": "1.1",
+            "scheme": "http",
+            "method": "POST",
+            "path": "/align",
+            "query_string": b"",
+            "headers": [(b"content-type", b"application/json")],
+        }
+        messages = iter((
+            {"type": "http.request", "body": first, "more_body": True},
+            {"type": "http.request", "body": final_chunk, "more_body": False},
+        ))
+        response: list[Message] = []
+
+        async def receive() -> Message:
+            return next(messages)
+
+        async def send(message: Message) -> None:
+            response.append(message)
+
+        await app(scope, receive, send)
+        return response
+
+    ok = asyncio.run(post(second))
+    assert ok[0]["status"] == 200
+
+    # Cada mensagem cabe na cota, mas a soma excede o teto por um byte.
+    error = asyncio.run(post(second + b"x"))
+    assert error[0]["status"] == 413
+    payload = json.loads(error[1]["body"])["error"]
+    assert payload["code"] == "body_limit_exceeded"
+    assert payload["details"] == {"limit": 262_144}
+
+
+def test_default_instruction_count_limit_is_inclusive(client: TestClient) -> None:
+    ok = client.post("/align", json=_opcode_request(["NOP"] * 2_000, []))
+    assert ok.status_code == 200
+    assert ok.json()["inputs"]["a"]["length"] == 2_000
+
+    error = client.post("/align", json=_opcode_request(["NOP"] * 2_001, []))
+    assert error.status_code == 422
+    assert error.json()["error"]["code"] == "instruction_count_limit_exceeded"
+    assert error.json()["error"]["details"] == {"requested": 2_001, "limit": 2_000}
+
+
+def test_default_instruction_size_limit_counts_utf8_bytes(client: TestClient) -> None:
+    instruction = "NOP ; " + "é" * 125
+    assert len(instruction.encode("utf-8")) == 256
+    ok = client.post("/align", json=_opcode_request([], [instruction]))
+    assert ok.status_code == 200
+    assert ok.json()["inputs"]["b"]["instructions"][0]["original"] == instruction
+
+    error = client.post("/align", json=_opcode_request([], [instruction + "x"]))
+    assert error.status_code == 422
+    err = error.json()["error"]
+    assert err["code"] == "instruction_size_limit_exceeded"
+    assert err["field"] == "b.content"
+    assert err["source_position"] == {"element_index": 0}
+    assert err["details"] == {"requested": 257, "limit": 256}
 
 
 def test_transport_and_validation_errors(client: TestClient) -> None:
@@ -152,17 +277,6 @@ def test_transport_and_validation_errors(client: TestClient) -> None:
     )
     assert r400_utf8.status_code == 400
     assert r400_utf8.json()["error"]["code"] == "invalid_json"
-
-    # 413 Body limit exceeded
-    small_client = TestClient(create_app(max_body_bytes=64))
-    r413 = small_client.post(
-        "/align",
-        content=b'{"a": "' + (b"x" * 100) + b'"}',
-        headers={"Content-Type": "application/json"},
-    )
-    assert r413.status_code == 413
-    assert r413.json()["error"]["code"] == "body_limit_exceeded"
-    assert r413.json()["error"]["details"] == {"limit": 64}
 
     # 422 Campo desconhecido no envelope
     r422_unknown = client.post(

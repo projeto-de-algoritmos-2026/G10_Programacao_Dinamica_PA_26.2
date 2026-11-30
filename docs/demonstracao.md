@@ -9,7 +9,7 @@ O vídeo de cinco minutos mostra como a programação dinâmica compara sequênc
 | 0:00–0:35 | Integrante A | Apresentar o problema e explicar o que representa um token de instrução. |
 | 0:35–1:45 | Integrante A | Mostrar uma [matriz resolvida](algoritmos.md), a escolha entre diagonal e lacunas e o traceback. Abrir **Global · Inserção NOP**, comparar e conferir escore 10, identidade de 85,7% e cobertura de 100% nos dois lados. |
 | 1:45–3:15 | Integrante B | Abrir **Local · Trecho ADD** e comparar. Mostrar onde o alinhamento começa e termina. A única coluna coincide, com escore 2, identidade de 100% e cobertura de 33,3% de cada recorte. |
-| 3:15–4:30 | Integrante B | Comparar um par do corpus nos modos literal, tipado e opcode. Mostrar a identidade com as duas coberturas e explicar a limitação observada registrada nos resultados. Usar a série textual ou, se a TA-09 tiver aceite, os mesmos recortes em ELF. |
+| 3:15–4:30 | Integrante B | Carregar os recortes de [telemetria](../datasets/fixtures/telemetry_v1_o0.txt) e [controle](../datasets/fixtures/sensor_scale_control_o0.txt). No alinhamento local em literal, conferir 100% de identidade, 31,3% de cobertura em A e 27,8% em B na interface. Alternar para opcode e mostrar como o conjunto de colunas muda. |
 | 4:30–5:00 | Ambos | Resumir o papel do oráculo, o custo da matriz e o alcance da evidência sobre similaridade de instruções. |
 
 ## Verificação da interface no ensaio

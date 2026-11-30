@@ -18,7 +18,7 @@ O vídeo de cinco minutos mostra como a programação dinâmica compara sequênc
 2. Rodar **Global · Inserção NOP**. Conferir a coluna de lacuna e as métricas do roteiro. Repetir com os mesmos parâmetros e comparar escore, colunas e intervalos. O tempo do núcleo pode variar.
 3. Rodar **Local · Trecho ADD** e **Local · Sem positivo**. Conferir as métricas do primeiro. No segundo, esperar escore zero, cobertura zero para os recortes não vazios e identidade indisponível.
 4. Rodar **Erro · Operando inválido** e conferir a mensagem com posição. Alterar a normalização para opcode e repetir para testar a recuperação. Depois rodar novamente o exemplo global.
-5. Colar `MOV EAX, 10` e `MOV EBX, 20` como recortes de uma instrução. No global, conferir substituição no modo literal e correspondência nos modos tipado e opcode. Conferir no painel os tokens e os originais.
+5. Selecionar o algoritmo global e o formato **Texto (Assembly)** para os dois recortes. Colar `MOV EAX, 10` e `MOV EBX, 20`, respectivamente. Conferir substituição no modo literal e correspondência nos modos tipado e opcode. Conferir no painel os tokens e os originais.
 6. Se a TA-09 estiver aceita, repetir uma comparação de seções no ambiente validado e conferir nome da seção, endereços e SHA-256.
 
 ## Fechamento acadêmico

@@ -19,13 +19,13 @@ Com Python 3.12, execute na raiz do repositório. No PowerShell, use os comandos
 
 ```powershell
 python -m venv .venv
-& .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+& .\.venv\Scripts\python.exe -m pip install -r .github/requirements-test.txt
 & .\.venv\Scripts\python.exe -m backend.api.main
 ```
 
 No Linux ou macOS, use `.venv/bin/python` para executar os mesmos módulos. A interface fica em `http://127.0.0.1:8000/`. Selecione **Global · Inserção NOP** e clique em **Comparar recortes** para reproduzir o exemplo. O [roteiro de demonstração](docs/demonstracao.md) mostra também os exemplos locais e a recuperação após erro.
 
-Para rodar a suíte e gerar o relatório JUnit, execute `python -m pytest --junitxml=junit.xml` com o Python do ambiente virtual.
+Para rodar a suíte e gerar o relatório JUnit, execute `python -m pytest --junitxml=junit.xml` com o Python do ambiente virtual. A [CI Pytest](https://github.com/projeto-de-algoritmos-2026/G10_Programacao_Dinamica_PA_26.2/actions/workflows/pytest.yml) publica o relatório por commit e tentativa.
 
 ## Documentação
 
@@ -36,6 +36,13 @@ Para rodar a suíte e gerar o relatório JUnit, execute `python -m pytest --juni
 | [Requisitos](docs/requisitos.md) | Requisitos técnicos e acadêmicos, critérios de aceite e evidências |
 | [Arquitetura](docs/arquitetura.md) | Componentes, fluxo de dados e orçamento inicial |
 | [Contrato da API](docs/contratos.md) | Entradas, normalização, respostas, limites e erros de `POST /align` |
+| [Fundamentação algorítmica](docs/algoritmos.md) | Recorrências, provas de corretude, complexidade e matrizes resolvidas |
+| [Suíte de testes](backend/tests/) | Oráculo enumerativo, testes de integração e exemplos do contrato |
+| [Benchmark](benchmarks/README.md) | Comandos, ambiente, limites, amostras brutas e resumo da medição |
+| [Corpus e experimentos](datasets/README.md) | Fontes C, manifesto, recortes e reprodução das comparações |
+| [Prova de conceito ELF](docs/poc-elf.md) | Procedimento, evidências e decisão sobre a integração |
+| [Resultados](docs/resultados.md) | Corretude, desempenho e experimentos com o corpus |
+| [Demonstração](docs/demonstracao.md) | Roteiro de cinco minutos e verificações no navegador |
 | [Issues](https://github.com/projeto-de-algoritmos-2026/G10_Programacao_Dinamica_PA_26.2/issues) | Trabalho planejado e prioridades |
 
 ## Licença

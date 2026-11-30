@@ -1,0 +1,23 @@
+
+datasets/build/telemetry_v1_o0.o:     file format elf64-x86-64
+
+
+Disassembly of section .text:
+
+0000000000000000 <mix_telemetry>:
+   0:	push   rbp
+   1:	mov    rbp,rsp
+   4:	mov    DWORD PTR [rbp-0x14],edi
+   7:	mov    DWORD PTR [rbp-0x18],esi
+   a:	mov    DWORD PTR [rbp-0x1c],edx
+   d:	mov    eax,DWORD PTR [rbp-0x18]
+  10:	xor    eax,DWORD PTR [rbp-0x1c]
+  13:	sub    eax,0x61c88647
+  18:	mov    DWORD PTR [rbp-0x4],eax
+  1b:	mov    eax,DWORD PTR [rbp-0x4]
+  1e:	add    DWORD PTR [rbp-0x14],eax
+  21:	rol    DWORD PTR [rbp-0x14],0x3
+  25:	xor    DWORD PTR [rbp-0x14],0x55aa55aa
+  2c:	mov    eax,DWORD PTR [rbp-0x14]
+  2f:	pop    rbp
+  30:	ret

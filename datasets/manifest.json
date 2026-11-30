@@ -1,0 +1,548 @@
+{
+  "schema_version": "1.0",
+  "issue": "TA-10 (#10)",
+  "protocol_reference": "ThreatAlign-Plano.md §4 (Experimentos de utilidade)",
+  "pre_registration_note": "Origens, recortes de seção/símbolo, comandos de compilação/desmontagem, parâmetros fixos de pontuação e pares experimentais definidos antes da medição pelo serviço backend.analysis.service.compare_sequences.",
+  "fixed_parameters": {
+    "contract_version": "1.0",
+    "algorithm_version": "1",
+    "normalization_version": "1",
+    "algorithms": [
+      "needleman_wunsch",
+      "smith_waterman"
+    ],
+    "normalizations": [
+      "literal",
+      "operand_types",
+      "opcode"
+    ],
+    "scoring": {
+      "match": 2,
+      "mismatch": -1,
+      "gap": -2
+    }
+  },
+  "environment_and_toolchain": {
+    "host_os": "Windows 11 Pro x86-64 (10.0.26100)",
+    "python_runtime": "CPython 3.12.10 (AMD64)",
+    "compilation_environment": "Docker Desktop 4.99.0 Engine 29.9.3 (linux/amd64) — container Alpine Linux (imagem local postgres:17-alpine, ID e5d2edd28b1f)",
+    "c_compiler": "gcc (Alpine 15.2.0) 15.2.0 (target: x86_64-alpine-linux-musl)",
+    "disassembler": "GNU objdump (GNU Binutils) 2.45.1 (-d -M intel --no-show-raw-insn)",
+    "safety_policy": "Compilação apenas para objetos relocáveis ELF64 x86-64 (-c, arquivos .o) e desmontagem estática via objdump. Nenhum binário de amostra é vinculado ou executado.",
+    "reproduce_listings_command": "docker run --rm -v \"${PWD}:/work\" -w /work postgres:17-alpine sh -c \"apk add --no-cache gcc musl-dev binutils >/dev/null && mkdir -p datasets/listings datasets/build && FLAGS='-fno-asynchronous-unwind-tables -fno-ident -fno-stack-protector -fcf-protection=none' && gcc -O0 $FLAGS -c datasets/src/telemetry_v1.c -o datasets/build/telemetry_v1_o0.o && gcc -O2 $FLAGS -c datasets/src/telemetry_v1.c -o datasets/build/telemetry_v1_o2.o && gcc -O0 $FLAGS -c datasets/src/telemetry_v2.c -o datasets/build/telemetry_v2_o0.o && gcc -O2 $FLAGS -c datasets/src/telemetry_v2.c -o datasets/build/telemetry_v2_o2.o && gcc -O0 $FLAGS -c datasets/src/sensor_scale_control.c -o datasets/build/sensor_scale_control_o0.o && gcc -O2 $FLAGS -c datasets/src/sensor_scale_control.c -o datasets/build/sensor_scale_control_o2.o && for n in telemetry_v1_o0 telemetry_v1_o2 telemetry_v2_o0 telemetry_v2_o2 sensor_scale_control_o0 sensor_scale_control_o2; do objdump -d -M intel --no-show-raw-insn datasets/build/${n}.o > datasets/listings/${n}.objdump.txt; done && rm -rf datasets/build\"",
+    "reproduce_experiments_command": "python -m datasets.run_experiments",
+    "verify_experiments_command": "python -m datasets.run_experiments --check"
+  },
+  "fixtures": [
+    {
+      "id": "telemetry_v1_o0",
+      "category": "compiled_c",
+      "title": "Rotina mix_telemetry v1 compilada com -O0",
+      "dialect": "x86-64-intel",
+      "origin": {
+        "type": "c_source_disassembly",
+        "c_source_path": "datasets/src/telemetry_v1.c",
+        "c_source_sha256": "5356f9fec68d62ea488caa4e5a4126f700792d9d885aed8467799b4a01560c6c",
+        "compiler": "gcc (Alpine 15.2.0) 15.2.0",
+        "target_triple": "x86_64-alpine-linux-musl",
+        "disassembler": "GNU objdump (GNU Binutils) 2.45.1",
+        "optimization": "-O0",
+        "compiler_flags": "-O0 -fno-asynchronous-unwind-tables -fno-ident -fno-stack-protector -fcf-protection=none -c",
+        "compile_command": "gcc -O0 -fno-asynchronous-unwind-tables -fno-ident -fno-stack-protector -fcf-protection=none -c datasets/src/telemetry_v1.c -o datasets/build/telemetry_v1_o0.o",
+        "disassemble_command": "objdump -d -M intel --no-show-raw-insn datasets/build/telemetry_v1_o0.o > datasets/listings/telemetry_v1_o0.objdump.txt",
+        "elf_object_format": "elf64-x86-64 (relocatable .o, não executado)",
+        "elf_object_sha256": "c3df63a295173d15999bd9a761e4c66e0031607f11cb1e933e478acd52c64d48",
+        "listing_path": "datasets/listings/telemetry_v1_o0.objdump.txt",
+        "listing_sha256": "686394f28385b784366d66876c1b57437a97dcf2723d01e8f85a9c45869ea862"
+      },
+      "region": {
+        "section": ".text",
+        "symbol": "mix_telemetry",
+        "start_address": "0x00",
+        "last_instruction_address": "0x30",
+        "instruction_slice": "[0..16)",
+        "extraction_rule": "Seção .text, símbolo <mix_telemetry> completo; remoção do cabeçalho do objdump e do prefixo hexadecimal de endereço conforme docs/contratos.md."
+      },
+      "instruction_count": 16,
+      "canonical_originals_sha256": "4836d5a7fb263c9180fb1eab5d7c8a0480598e1d16ccf7050416ef6f6cb039a2",
+      "files": {
+        "text": {
+          "path": "datasets/fixtures/telemetry_v1_o0.txt",
+          "sha256": "2ded705eb6fed8dd508b5924a1e69e08cd14555a8eb7f4258048afbead571a30"
+        },
+        "json": {
+          "path": "datasets/fixtures/telemetry_v1_o0.json",
+          "sha256": "2d7de3f5e456411dcdcf0dfcb99ffcfc7deaa12657cce8d0389601211dbc66e1"
+        }
+      }
+    },
+    {
+      "id": "telemetry_v1_o2",
+      "category": "compiled_c",
+      "title": "Rotina mix_telemetry v1 compilada com -O2",
+      "dialect": "x86-64-intel",
+      "origin": {
+        "type": "c_source_disassembly",
+        "c_source_path": "datasets/src/telemetry_v1.c",
+        "c_source_sha256": "5356f9fec68d62ea488caa4e5a4126f700792d9d885aed8467799b4a01560c6c",
+        "compiler": "gcc (Alpine 15.2.0) 15.2.0",
+        "target_triple": "x86_64-alpine-linux-musl",
+        "disassembler": "GNU objdump (GNU Binutils) 2.45.1",
+        "optimization": "-O2",
+        "compiler_flags": "-O2 -fno-asynchronous-unwind-tables -fno-ident -fno-stack-protector -fcf-protection=none -c",
+        "compile_command": "gcc -O2 -fno-asynchronous-unwind-tables -fno-ident -fno-stack-protector -fcf-protection=none -c datasets/src/telemetry_v1.c -o datasets/build/telemetry_v1_o2.o",
+        "disassemble_command": "objdump -d -M intel --no-show-raw-insn datasets/build/telemetry_v1_o2.o > datasets/listings/telemetry_v1_o2.objdump.txt",
+        "elf_object_format": "elf64-x86-64 (relocatable .o, não executado)",
+        "elf_object_sha256": "55ce90829994d41f3b258e427e76248c2b985f1acbd2893e607a89fb5a9c42be",
+        "listing_path": "datasets/listings/telemetry_v1_o2.objdump.txt",
+        "listing_sha256": "817cc74763b6d8c7a231e92c7fe29bbbd682c186ea871e760d1cea2d9fbe3916"
+      },
+      "region": {
+        "section": ".text",
+        "symbol": "mix_telemetry",
+        "start_address": "0x00",
+        "last_instruction_address": "0x11",
+        "instruction_slice": "[0..5)",
+        "extraction_rule": "Seção .text, símbolo <mix_telemetry> completo; remoção do cabeçalho do objdump e do prefixo hexadecimal de endereço conforme docs/contratos.md."
+      },
+      "instruction_count": 5,
+      "canonical_originals_sha256": "aec24aabe70e4913bcd0f6b02abd074c74e5be95b574637eaadcbd1bf815c424",
+      "files": {
+        "text": {
+          "path": "datasets/fixtures/telemetry_v1_o2.txt",
+          "sha256": "d2007ad4e187b08ce2cdeee6c4898b761c6a561bac78e1f1b8fe87cbde6b7cc7"
+        },
+        "json": {
+          "path": "datasets/fixtures/telemetry_v1_o2.json",
+          "sha256": "36bcf0da9773a647698af20f63cf10b352d7f228dcdf4914817eb67f497a2d62"
+        }
+      }
+    },
+    {
+      "id": "telemetry_v2_o0",
+      "category": "compiled_c",
+      "title": "Rotina mix_telemetry v2 (aparentada à v1) compilada com -O0",
+      "dialect": "x86-64-intel",
+      "origin": {
+        "type": "c_source_disassembly",
+        "c_source_path": "datasets/src/telemetry_v2.c",
+        "c_source_sha256": "f678bd04fe59d00e64731f7157bb0ab097664710f677db3ecf8e08dc5dba6a75",
+        "compiler": "gcc (Alpine 15.2.0) 15.2.0",
+        "target_triple": "x86_64-alpine-linux-musl",
+        "disassembler": "GNU objdump (GNU Binutils) 2.45.1",
+        "optimization": "-O0",
+        "compiler_flags": "-O0 -fno-asynchronous-unwind-tables -fno-ident -fno-stack-protector -fcf-protection=none -c",
+        "compile_command": "gcc -O0 -fno-asynchronous-unwind-tables -fno-ident -fno-stack-protector -fcf-protection=none -c datasets/src/telemetry_v2.c -o datasets/build/telemetry_v2_o0.o",
+        "disassemble_command": "objdump -d -M intel --no-show-raw-insn datasets/build/telemetry_v2_o0.o > datasets/listings/telemetry_v2_o0.objdump.txt",
+        "elf_object_format": "elf64-x86-64 (relocatable .o, não executado)",
+        "elf_object_sha256": "56e70bbc1894fd19f3a10a64f5bffc7beaa597fdc17efec8c2986d74fefe9cb1",
+        "listing_path": "datasets/listings/telemetry_v2_o0.objdump.txt",
+        "listing_sha256": "e362e5f8d5879eeed50d26b91565212de0d2c493e45dcdbfaa5b3908948b2769"
+      },
+      "region": {
+        "section": ".text",
+        "symbol": "mix_telemetry",
+        "start_address": "0x00",
+        "last_instruction_address": "0x36",
+        "instruction_slice": "[0..18)",
+        "extraction_rule": "Seção .text, símbolo <mix_telemetry> completo; remoção do cabeçalho do objdump e do prefixo hexadecimal de endereço conforme docs/contratos.md."
+      },
+      "instruction_count": 18,
+      "canonical_originals_sha256": "6bd06d489cdc6017b5d5d884cf111feca7c65aa72215f422518483b0e3c15085",
+      "files": {
+        "text": {
+          "path": "datasets/fixtures/telemetry_v2_o0.txt",
+          "sha256": "8dbbf29433f808a9a946dd243d668dfabf2e5ed5956f6f9463abee75dbacaed0"
+        },
+        "json": {
+          "path": "datasets/fixtures/telemetry_v2_o0.json",
+          "sha256": "487e9f439809b1518e44ae6f5a17dff12c5dfa482f21feaf8ce18d72593dda6f"
+        }
+      }
+    },
+    {
+      "id": "telemetry_v2_o2",
+      "category": "compiled_c",
+      "title": "Rotina mix_telemetry v2 (aparentada à v1) compilada com -O2",
+      "dialect": "x86-64-intel",
+      "origin": {
+        "type": "c_source_disassembly",
+        "c_source_path": "datasets/src/telemetry_v2.c",
+        "c_source_sha256": "f678bd04fe59d00e64731f7157bb0ab097664710f677db3ecf8e08dc5dba6a75",
+        "compiler": "gcc (Alpine 15.2.0) 15.2.0",
+        "target_triple": "x86_64-alpine-linux-musl",
+        "disassembler": "GNU objdump (GNU Binutils) 2.45.1",
+        "optimization": "-O2",
+        "compiler_flags": "-O2 -fno-asynchronous-unwind-tables -fno-ident -fno-stack-protector -fcf-protection=none -c",
+        "compile_command": "gcc -O2 -fno-asynchronous-unwind-tables -fno-ident -fno-stack-protector -fcf-protection=none -c datasets/src/telemetry_v2.c -o datasets/build/telemetry_v2_o2.o",
+        "disassemble_command": "objdump -d -M intel --no-show-raw-insn datasets/build/telemetry_v2_o2.o > datasets/listings/telemetry_v2_o2.objdump.txt",
+        "elf_object_format": "elf64-x86-64 (relocatable .o, não executado)",
+        "elf_object_sha256": "d988c400dfed0c803a1fcabf8ef9a9b2a6232b7930ee18ca5fa2fe4d5720192d",
+        "listing_path": "datasets/listings/telemetry_v2_o2.objdump.txt",
+        "listing_sha256": "28f28be2228fe596f118f35bd88c58a4b35a8aff61810ab510beda902893c161"
+      },
+      "region": {
+        "section": ".text",
+        "symbol": "mix_telemetry",
+        "start_address": "0x00",
+        "last_instruction_address": "0x16",
+        "instruction_slice": "[0..7)",
+        "extraction_rule": "Seção .text, símbolo <mix_telemetry> completo; remoção do cabeçalho do objdump e do prefixo hexadecimal de endereço conforme docs/contratos.md."
+      },
+      "instruction_count": 7,
+      "canonical_originals_sha256": "232a6a3b00c19faa768f24bce8434781a20423fe0e7c4e1b393c8a0fadef0fb9",
+      "files": {
+        "text": {
+          "path": "datasets/fixtures/telemetry_v2_o2.txt",
+          "sha256": "9240224aa1e958c1c6abb53df4efc6bd905343ed8aef8e3e58143612da62fc5c"
+        },
+        "json": {
+          "path": "datasets/fixtures/telemetry_v2_o2.json",
+          "sha256": "efaa2fd0da863b17aa89b43bff8d8ff2dd7333cf1b45dc41cd0542c53991cb86"
+        }
+      }
+    },
+    {
+      "id": "sensor_scale_control_o0",
+      "category": "compiled_c",
+      "title": "Rotina scale_sensor_reading (controle não relacionado) compilada com -O0",
+      "dialect": "x86-64-intel",
+      "origin": {
+        "type": "c_source_disassembly",
+        "c_source_path": "datasets/src/sensor_scale_control.c",
+        "c_source_sha256": "65e1f108bd3000bf4c33e962aa7c9149d6f926314a069a2b10ff521d0dcf50ea",
+        "compiler": "gcc (Alpine 15.2.0) 15.2.0",
+        "target_triple": "x86_64-alpine-linux-musl",
+        "disassembler": "GNU objdump (GNU Binutils) 2.45.1",
+        "optimization": "-O0",
+        "compiler_flags": "-O0 -fno-asynchronous-unwind-tables -fno-ident -fno-stack-protector -fcf-protection=none -c",
+        "compile_command": "gcc -O0 -fno-asynchronous-unwind-tables -fno-ident -fno-stack-protector -fcf-protection=none -c datasets/src/sensor_scale_control.c -o datasets/build/sensor_scale_control_o0.o",
+        "disassemble_command": "objdump -d -M intel --no-show-raw-insn datasets/build/sensor_scale_control_o0.o > datasets/listings/sensor_scale_control_o0.objdump.txt",
+        "elf_object_format": "elf64-x86-64 (relocatable .o, não executado)",
+        "elf_object_sha256": "9035d37dba9b9663bef505d33ebc37ed4bf6f1b97c770b6ae4517cd26414ae1b",
+        "listing_path": "datasets/listings/sensor_scale_control_o0.objdump.txt",
+        "listing_sha256": "5bce9bb5ccbfcbcc664387ff95dd99091b2b4418714bb3990b521251c0ef6ffa"
+      },
+      "region": {
+        "section": ".text",
+        "symbol": "scale_sensor_reading",
+        "start_address": "0x00",
+        "last_instruction_address": "0x32",
+        "instruction_slice": "[0..18)",
+        "extraction_rule": "Seção .text, símbolo <scale_sensor_reading> completo; remoção do cabeçalho do objdump e do prefixo hexadecimal de endereço conforme docs/contratos.md."
+      },
+      "instruction_count": 18,
+      "canonical_originals_sha256": "9dee007b278f3436ab6f2ca7dfd4c84dd48732b78e4d39fecadc4f419efb6191",
+      "files": {
+        "text": {
+          "path": "datasets/fixtures/sensor_scale_control_o0.txt",
+          "sha256": "71330957618f22a5b1b81f232dfd1025de17e2a1a557ad2d3e92c3f5a9ce6554"
+        },
+        "json": {
+          "path": "datasets/fixtures/sensor_scale_control_o0.json",
+          "sha256": "95eb5c7965d64a3e7d3cb94f4a6d7b34d00c5d92a6c48a19f86cf347bf8df054"
+        }
+      }
+    },
+    {
+      "id": "sensor_scale_control_o2",
+      "category": "compiled_c",
+      "title": "Rotina scale_sensor_reading (controle não relacionado) compilada com -O2",
+      "dialect": "x86-64-intel",
+      "origin": {
+        "type": "c_source_disassembly",
+        "c_source_path": "datasets/src/sensor_scale_control.c",
+        "c_source_sha256": "65e1f108bd3000bf4c33e962aa7c9149d6f926314a069a2b10ff521d0dcf50ea",
+        "compiler": "gcc (Alpine 15.2.0) 15.2.0",
+        "target_triple": "x86_64-alpine-linux-musl",
+        "disassembler": "GNU objdump (GNU Binutils) 2.45.1",
+        "optimization": "-O2",
+        "compiler_flags": "-O2 -fno-asynchronous-unwind-tables -fno-ident -fno-stack-protector -fcf-protection=none -c",
+        "compile_command": "gcc -O2 -fno-asynchronous-unwind-tables -fno-ident -fno-stack-protector -fcf-protection=none -c datasets/src/sensor_scale_control.c -o datasets/build/sensor_scale_control_o2.o",
+        "disassemble_command": "objdump -d -M intel --no-show-raw-insn datasets/build/sensor_scale_control_o2.o > datasets/listings/sensor_scale_control_o2.objdump.txt",
+        "elf_object_format": "elf64-x86-64 (relocatable .o, não executado)",
+        "elf_object_sha256": "b23a37e18a986118ebcfbc5cd3653cb3cbcc6cebd3394b895d67dde9547569f0",
+        "listing_path": "datasets/listings/sensor_scale_control_o2.objdump.txt",
+        "listing_sha256": "33bd010c2ed1652c95f297d5f413303ac24b74cd6208575d0a711a534142715f"
+      },
+      "region": {
+        "section": ".text",
+        "symbol": "scale_sensor_reading",
+        "start_address": "0x00",
+        "last_instruction_address": "0x0e",
+        "instruction_slice": "[0..5)",
+        "extraction_rule": "Seção .text, símbolo <scale_sensor_reading> completo; remoção do cabeçalho do objdump e do prefixo hexadecimal de endereço conforme docs/contratos.md."
+      },
+      "instruction_count": 5,
+      "canonical_originals_sha256": "6b545225ea660a33215258356ae2e2f794a7dbb8af43895a5998ba80e781ddf3",
+      "files": {
+        "text": {
+          "path": "datasets/fixtures/sensor_scale_control_o2.txt",
+          "sha256": "db5cee5a618ac23771ae59932138cd4ee14ff8108a40f59b2824853fefb16916"
+        },
+        "json": {
+          "path": "datasets/fixtures/sensor_scale_control_o2.json",
+          "sha256": "47bef0d45810160726609825b91baec6a2c13169cf6f75ac5c3cd74b700a35f1"
+        }
+      }
+    },
+    {
+      "id": "synthetic_prologue_base",
+      "category": "synthetic",
+      "title": "Recorte sintético base de 6 instruções (proposta §3.3 e contrato TA-01)",
+      "dialect": "x86-64-intel",
+      "origin": {
+        "type": "synthetic_contract_reference",
+        "reference": "ThreatAlign-Proposta.md §3.3 / backend/tests/fixtures/ta01-align.json"
+      },
+      "region": {
+        "section": "N/A (fixture sintética)",
+        "symbol": "synthetic_prologue_base",
+        "start_address": null,
+        "last_instruction_address": null,
+        "instruction_slice": "[0..6)",
+        "extraction_rule": "recorte integral [0..6)"
+      },
+      "instruction_count": 6,
+      "canonical_originals_sha256": "073309205441895cf0cc1f969019f76e8ceb51406b1fc03e4e30f7f84f91c88c",
+      "files": {
+        "text": {
+          "path": "datasets/fixtures/synthetic_prologue_base.txt",
+          "sha256": "447f7a33621bb97e0502bce43e4f54d9c4c03fac872ff90c73a3a3f0f2d704fe"
+        },
+        "json": {
+          "path": "datasets/fixtures/synthetic_prologue_base.json",
+          "sha256": "93a7616ef86b5b0acb6a22b6e0e1dc9ad088b0fa3d47fd46a6599293c08e601e"
+        }
+      }
+    },
+    {
+      "id": "synthetic_prologue_nop",
+      "category": "synthetic",
+      "title": "Recorte sintético com inserção de NOP (7 instruções, proposta §3.3 e contrato TA-01)",
+      "dialect": "x86-64-intel",
+      "origin": {
+        "type": "synthetic_contract_reference",
+        "reference": "ThreatAlign-Proposta.md §3.3 / backend/tests/fixtures/ta01-align.json"
+      },
+      "region": {
+        "section": "N/A (fixture sintética)",
+        "symbol": "synthetic_prologue_nop",
+        "start_address": null,
+        "last_instruction_address": null,
+        "instruction_slice": "[0..7)",
+        "extraction_rule": "recorte integral [0..7)"
+      },
+      "instruction_count": 7,
+      "canonical_originals_sha256": "790237ccd4df1843ee08d705f99313017ac93a60c73810b700973863f98114d2",
+      "files": {
+        "text": {
+          "path": "datasets/fixtures/synthetic_prologue_nop.txt",
+          "sha256": "5ccd0635e295be599e7378781b9be367f2e61147cc214e8719d8557c2f21c25b"
+        },
+        "json": {
+          "path": "datasets/fixtures/synthetic_prologue_nop.json",
+          "sha256": "a4fe7d0f06681df4ee5cc0df92d61a02d4c8bebf45bdb9331e8af02b456473bc"
+        }
+      }
+    },
+    {
+      "id": "synthetic_flank_a",
+      "category": "synthetic",
+      "title": "Recorte sintético A com apenas ADD em comum ([PUSH, ADD, RET], plano §4 e RF-04)",
+      "dialect": "x86-64-intel",
+      "origin": {
+        "type": "synthetic_contract_reference",
+        "reference": "ThreatAlign-Plano.md §4 / docs/requisitos.md RF-04 / docs/algoritmos.md §3.6"
+      },
+      "region": {
+        "section": "N/A (fixture sintética)",
+        "symbol": "synthetic_flank_a",
+        "start_address": null,
+        "last_instruction_address": null,
+        "instruction_slice": "[0..3)",
+        "extraction_rule": "recorte integral [0..3)"
+      },
+      "instruction_count": 3,
+      "canonical_originals_sha256": "d03a92581e02f4d20e6b3326bf9efcdba6f2d3b32feefc668939f22ca9c98871",
+      "files": {
+        "text": {
+          "path": "datasets/fixtures/synthetic_flank_a.txt",
+          "sha256": "4933600b6ed41a2cb64ab1826e511eb096d1b7f1785f5a33e364e0956d4a2f52"
+        },
+        "json": {
+          "path": "datasets/fixtures/synthetic_flank_a.json",
+          "sha256": "ab609dc14a7720b6dc8b404d50236370aad6a56547f469f1ea2b58c8bc5af0ef"
+        }
+      }
+    },
+    {
+      "id": "synthetic_flank_b",
+      "category": "synthetic",
+      "title": "Recorte sintético B com apenas ADD em comum ([NOP, ADD, MOV], plano §4 e RF-04)",
+      "dialect": "x86-64-intel",
+      "origin": {
+        "type": "synthetic_contract_reference",
+        "reference": "ThreatAlign-Plano.md §4 / docs/requisitos.md RF-04 / docs/algoritmos.md §3.6"
+      },
+      "region": {
+        "section": "N/A (fixture sintética)",
+        "symbol": "synthetic_flank_b",
+        "start_address": null,
+        "last_instruction_address": null,
+        "instruction_slice": "[0..3)",
+        "extraction_rule": "recorte integral [0..3)"
+      },
+      "instruction_count": 3,
+      "canonical_originals_sha256": "79414bd9b9c92f374dae2f31fb7df5fc6a1da57d08f9b0f803f5a2f95009525d",
+      "files": {
+        "text": {
+          "path": "datasets/fixtures/synthetic_flank_b.txt",
+          "sha256": "419d75d2dbc824e5d771347740718a17ca4a528ea821b313e410633292532397"
+        },
+        "json": {
+          "path": "datasets/fixtures/synthetic_flank_b.json",
+          "sha256": "9eb95cd433b2d32002a57e02fb106f9d2ca6a5a0b464673ec6d24de96263b0ac"
+        }
+      }
+    }
+  ],
+  "pairs": [
+    {
+      "pair_id": "related_telemetry_o0",
+      "category": "related_versions",
+      "title": "Par relacionado em -O0: mix_telemetry v1 vs mix_telemetry v2",
+      "side_a": {
+        "fixture_id": "telemetry_v1_o0",
+        "default_format": "text",
+        "region": "section .text, <mix_telemetry> [0..16)"
+      },
+      "side_b": {
+        "fixture_id": "telemetry_v2_o0",
+        "default_format": "json",
+        "region": "section .text, <mix_telemetry> [0..18)"
+      },
+      "length_comparable": true,
+      "predefined_objective": "Avaliar a recuperação de correspondência estrutural entre duas versões aparentadas da mesma rotina sob -O0 quando constantes imediatas mudam, uma etapa aritmética é inserida e a máscara final troca imediato por registrador."
+    },
+    {
+      "pair_id": "related_telemetry_o2",
+      "category": "related_versions",
+      "title": "Par relacionado em -O2: mix_telemetry v1 vs mix_telemetry v2",
+      "side_a": {
+        "fixture_id": "telemetry_v1_o2",
+        "default_format": "text",
+        "region": "section .text, <mix_telemetry> [0..5)"
+      },
+      "side_b": {
+        "fixture_id": "telemetry_v2_o2",
+        "default_format": "json",
+        "region": "section .text, <mix_telemetry> [0..7)"
+      },
+      "length_comparable": true,
+      "predefined_objective": "Avaliar o efeito progressivo dos modos literal, operand_types e opcode em código otimizado (-O2), onde a realocação de registradores (eax -> edx) e mudança de imediatos derrubam o modo literal, mas preservam a assinatura tipada e de opcodes."
+    },
+    {
+      "pair_id": "same_source_telemetry_v1_o0_vs_o2",
+      "category": "optimization_levels_same_source",
+      "title": "Mesma fonte C (telemetry_v1.c): compilação -O0 vs -O2",
+      "side_a": {
+        "fixture_id": "telemetry_v1_o0",
+        "default_format": "text",
+        "region": "section .text, <mix_telemetry> [0..16)"
+      },
+      "side_b": {
+        "fixture_id": "telemetry_v1_o2",
+        "default_format": "json",
+        "region": "section .text, <mix_telemetry> [0..5)"
+      },
+      "length_comparable": false,
+      "predefined_objective": "Medir o impacto de otimizações do compilador (-O0 vs -O2) sobre a mesma fonte C: eliminação de prólogo/epílogo e spills de pilha ([rbp-*] -> registradores) e fusão de instruções (add/sub/mov -> lea), contrastando a penalidade de lacunas no alinhamento global com o isolamento de subtrecho no alinhamento local."
+    },
+    {
+      "pair_id": "same_source_telemetry_v2_o0_vs_o2",
+      "category": "optimization_levels_same_source",
+      "title": "Mesma fonte C (telemetry_v2.c): compilação -O0 vs -O2",
+      "side_a": {
+        "fixture_id": "telemetry_v2_o0",
+        "default_format": "text",
+        "region": "section .text, <mix_telemetry> [0..18)"
+      },
+      "side_b": {
+        "fixture_id": "telemetry_v2_o2",
+        "default_format": "json",
+        "region": "section .text, <mix_telemetry> [0..7)"
+      },
+      "length_comparable": false,
+      "predefined_objective": "Replicar a comparação -O0 vs -O2 na variante v2 (18 vs 7 instruções), observando como o modo opcode recupera o núcleo aritmético (rol, add, xor, ret) enquanto os modos literal e operand_types permanecem limitados pela troca MEM -> REG."
+    },
+    {
+      "pair_id": "control_unrelated_o0",
+      "category": "unrelated_control",
+      "title": "Controle não relacionado em -O0: mix_telemetry v1 vs scale_sensor_reading",
+      "side_a": {
+        "fixture_id": "telemetry_v1_o0",
+        "default_format": "text",
+        "region": "section .text, <mix_telemetry> [0..16)"
+      },
+      "side_b": {
+        "fixture_id": "sensor_scale_control_o0",
+        "default_format": "json",
+        "region": "section .text, <scale_sensor_reading> [0..18)"
+      },
+      "length_comparable": true,
+      "predefined_objective": "Investigar falsos positivos e padrões comuns em programas sem relação funcional compilados com -O0: quantificar a identidade local de 100% no prólogo ABI compartilhado (5 instruções) com baixa cobertura (~31%/28%) e a inflação de identidade nos modos operand_types e opcode devido aos spills MOV na pilha."
+    },
+    {
+      "pair_id": "control_unrelated_o2",
+      "category": "unrelated_control",
+      "title": "Controle não relacionado em -O2: mix_telemetry v1 vs scale_sensor_reading",
+      "side_a": {
+        "fixture_id": "telemetry_v1_o2",
+        "default_format": "text",
+        "region": "section .text, <mix_telemetry> [0..5)"
+      },
+      "side_b": {
+        "fixture_id": "sensor_scale_control_o2",
+        "default_format": "json",
+        "region": "section .text, <scale_sensor_reading> [0..5)"
+      },
+      "length_comparable": true,
+      "predefined_objective": "Avaliar o controle sem relação funcional após remoção do boilerplate de pilha (-O2): verificar que a identidade global cai para 20% (1/5, apenas ret/lea) e que o alinhamento local reporta 100% de identidade em um único token com apenas 20% de cobertura."
+    },
+    {
+      "pair_id": "synthetic_nop_insertion",
+      "category": "synthetic_reference",
+      "title": "Referência sintética global: inserção de NOP (proposta §3.3 / plano §4)",
+      "side_a": {
+        "fixture_id": "synthetic_prologue_base",
+        "default_format": "text",
+        "region": "recorte integral [0..6)"
+      },
+      "side_b": {
+        "fixture_id": "synthetic_prologue_nop",
+        "default_format": "json",
+        "region": "recorte integral [0..7)"
+      },
+      "length_comparable": true,
+      "predefined_objective": "Confirmar no pipeline do experimento a referência analítica da proposta: escore global 10, 6 correspondências, 1 lacuna, identidade 6/7 (85,71%) e cobertura 100%."
+    },
+    {
+      "pair_id": "synthetic_shared_add_low_coverage",
+      "category": "synthetic_reference",
+      "title": "Referência sintética local: [PUSH, ADD, RET] vs [NOP, ADD, MOV] (plano §4 / RF-04)",
+      "side_a": {
+        "fixture_id": "synthetic_flank_a",
+        "default_format": "text",
+        "region": "recorte integral [0..3)"
+      },
+      "side_b": {
+        "fixture_id": "synthetic_flank_b",
+        "default_format": "json",
+        "region": "recorte integral [0..3)"
+      },
+      "length_comparable": true,
+      "predefined_objective": "Demonstrar o caso canônico de alinhamento local com escore 2, identidade de 100% em uma única instrução (ADD) e cobertura de 1/3 (33,33%) em cada lado."
+    }
+  ]
+}

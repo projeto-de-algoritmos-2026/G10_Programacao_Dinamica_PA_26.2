@@ -1,0 +1,12 @@
+
+datasets/build/telemetry_v1_o2.o:     file format elf64-x86-64
+
+
+Disassembly of section .text:
+
+0000000000000000 <mix_telemetry>:
+   0:	xor    esi,edx
+   2:	lea    eax,[rsi+rdi*1-0x61c88647]
+   9:	rol    eax,0x3
+   c:	xor    eax,0x55aa55aa
+  11:	ret

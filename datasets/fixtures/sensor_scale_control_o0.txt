@@ -1,0 +1,18 @@
+push   rbp
+mov    rbp,rsp
+mov    DWORD PTR [rbp-0x14],edi
+mov    DWORD PTR [rbp-0x18],esi
+mov    DWORD PTR [rbp-0x1c],edx
+mov    eax,DWORD PTR [rbp-0x14]
+sub    eax,DWORD PTR [rbp-0x1c]
+mov    DWORD PTR [rbp-0x4],eax
+mov    eax,DWORD PTR [rbp-0x4]
+imul   eax,DWORD PTR [rbp-0x18]
+mov    DWORD PTR [rbp-0x8],eax
+mov    eax,DWORD PTR [rbp-0x8]
+shr    eax,0x4
+mov    DWORD PTR [rbp-0xc],eax
+mov    eax,DWORD PTR [rbp-0xc]
+add    eax,0x6ab3
+pop    rbp
+ret

@@ -1,0 +1,20 @@
+[
+  "push   rbp",
+  "mov    rbp,rsp",
+  "mov    DWORD PTR [rbp-0x14],edi",
+  "mov    DWORD PTR [rbp-0x18],esi",
+  "mov    DWORD PTR [rbp-0x1c],edx",
+  "mov    eax,DWORD PTR [rbp-0x18]",
+  "xor    eax,DWORD PTR [rbp-0x1c]",
+  "sub    eax,0x7a143595",
+  "mov    DWORD PTR [rbp-0x4],eax",
+  "mov    eax,DWORD PTR [rbp-0x4]",
+  "add    DWORD PTR [rbp-0x14],eax",
+  "rol    DWORD PTR [rbp-0x14],0x5",
+  "add    DWORD PTR [rbp-0x14],0x10203040",
+  "mov    eax,DWORD PTR [rbp-0x1c]",
+  "xor    DWORD PTR [rbp-0x14],eax",
+  "mov    eax,DWORD PTR [rbp-0x14]",
+  "pop    rbp",
+  "ret"
+]

@@ -26,3 +26,7 @@ No alinhamento global, a cobertura é de 100% nos dois lados para estes recortes
 O alinhamento local em modo literal encontrou **100% de identidade** no controle sem relação em `-O0`, com **31,25% e 27,78%** de cobertura. As cinco instruções coincidentes pertencem ao prólogo emitido pelo compilador. A comparação da mesma fonte em `-O0` e `-O2` também mostra a sensibilidade à compilação. O recorte caiu de 16 para 5 instruções, o que exige pelo menos 11 lacunas no global. Os resultados descrevem a semelhança dos recortes no modo escolhido.
 
 O [protocolo do corpus](../datasets/README.md), o [manifesto](../datasets/manifest.json), o [CSV com os 48 resultados](../datasets/results/summary_metrics.csv) e os [dados brutos](../datasets/results/raw_results.json) permitem conferir as tabelas e reproduzir as comparações.
+
+## Escopo da prova de conceito ELF
+
+A [TA-07](poc-elf.md) confirmou 19 instruções em 52 bytes e 21 instruções em 58 bytes nas duas seções de teste, em concordância com `objdump`. A integração na aplicação foi adiada porque a configuração do worker ainda permitia ler o workspace e o supervisor não impunha a cota de resposta durante a leitura. A série de utilidade do P0 usa os recortes textuais do corpus.

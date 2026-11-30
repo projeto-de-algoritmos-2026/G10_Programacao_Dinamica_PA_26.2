@@ -27,6 +27,8 @@ No Linux ou macOS, use `.venv/bin/python` para executar os mesmos módulos. A in
 
 Para rodar a suíte e gerar o relatório JUnit, execute `python -m pytest --junitxml=junit.xml` com o Python do ambiente virtual. A [CI Pytest](https://github.com/projeto-de-algoritmos-2026/G10_Programacao_Dinamica_PA_26.2/actions/workflows/pytest.yml) publica o relatório por commit e tentativa.
 
+A demonstração usa texto e JSON. A [TA-07](docs/poc-elf.md) reproduziu a extração ELF em Linux, e a integração da TA-09 foi adiada até comprovar a restrição de acesso a arquivos e a cota de saída do processo de desmontagem.
+
 ## Documentação
 
 | Documento | Conteúdo |

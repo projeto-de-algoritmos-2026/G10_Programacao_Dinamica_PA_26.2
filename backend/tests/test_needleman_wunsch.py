@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import itertools
+from collections.abc import Sequence
 import json
 from pathlib import Path
 
@@ -15,13 +15,14 @@ from backend.algorithms import (
     ScoringConfig,
     align_global,
 )
+from backend.tests.oracle import ORACLE_SCORINGS, SMALL_SEQUENCES, brute_force_global_score
 
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "ta01-align.json"
 
 
 def _recalculate_score(
-    seq_a: list[str],
-    seq_b: list[str],
+    seq_a: Sequence[str],
+    seq_b: Sequence[str],
     result: AlignmentResult,
     scoring: ScoringConfig,
 ) -> int:
@@ -45,8 +46,8 @@ def _recalculate_score(
 
 
 def _assert_global_invariants(
-    seq_a: list[str],
-    seq_b: list[str],
+    seq_a: Sequence[str],
+    seq_b: Sequence[str],
     result: AlignmentResult,
     scoring: ScoringConfig,
 ) -> None:
@@ -66,32 +67,6 @@ def _assert_global_invariants(
     assert a_indices == list(range(n))
     assert b_indices == list(range(m))
     assert _recalculate_score(seq_a, seq_b, result, scoring) == result.score
-
-
-def _brute_force_global_score(
-    seq_a: list[str],
-    seq_b: list[str],
-    scoring: ScoringConfig,
-) -> int:
-    """Oráculo independente por enumeração exaustiva de caminhos globais."""
-    n = len(seq_a)
-    m = len(seq_b)
-
-    def enumerate_from(i: int, j: int) -> int:
-        if i == n and j == m:
-            return 0
-        candidates: list[int] = []
-        if i < n and j < m:
-            sub = scoring.match if seq_a[i] == seq_b[j] else scoring.mismatch
-            candidates.append(sub + enumerate_from(i + 1, j + 1))
-        if i < n:
-            candidates.append(scoring.gap + enumerate_from(i + 1, j))
-        if j < m:
-            candidates.append(scoring.gap + enumerate_from(i, j + 1))
-        return max(candidates)
-
-    return enumerate_from(0, 0)
-
 
 def test_global_both_empty() -> None:
     scoring = ScoringConfig()
@@ -238,30 +213,14 @@ def test_scoring_config_validation() -> None:
         ScoringConfig(match=True, mismatch=-1, gap=-2)  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize(
-    "scoring",
-    [
-        ScoringConfig(match=2, mismatch=-1, gap=-2),
-        ScoringConfig(match=1, mismatch=0, gap=-1),
-        ScoringConfig(match=3, mismatch=-5, gap=-2),
-        ScoringConfig(match=2, mismatch=-2, gap=-1),
-    ],
-)
+@pytest.mark.parametrize("scoring", ORACLE_SCORINGS)
 def test_global_matches_enumerative_oracle_and_symmetry(scoring: ScoringConfig) -> None:
-    alphabet = ("A", "B")
-    sequences = [
-        list(seq)
-        for length in range(0, 4)
-        for seq in itertools.product(alphabet, repeat=length)
-    ]
-
-    for seq_a in sequences:
-        for seq_b in sequences:
+    for seq_a in SMALL_SEQUENCES:
+        for seq_b in SMALL_SEQUENCES:
             result = align_global(seq_a, seq_b, scoring)
-            expected_score = _brute_force_global_score(seq_a, seq_b, scoring)
-            assert result.score == expected_score
+            expected_score = brute_force_global_score(seq_a, seq_b, scoring)
+            assert result.score == expected_score, (seq_a, seq_b)
             _assert_global_invariants(seq_a, seq_b, result, scoring)
 
-            # Simetria do escore ótimo ao inverter A e B
             swapped = align_global(seq_b, seq_a, scoring)
-            assert swapped.score == result.score
+            assert swapped.score == result.score, (seq_a, seq_b)

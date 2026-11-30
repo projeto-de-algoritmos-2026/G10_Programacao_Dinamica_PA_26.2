@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import itertools
+from collections.abc import Sequence
 import json
 from pathlib import Path
 
@@ -13,16 +13,16 @@ from backend.algorithms import (
     AlignmentInterval,
     AlignmentResult,
     ScoringConfig,
-    align_global,
     align_local,
 )
+from backend.tests.oracle import ORACLE_SCORINGS, SMALL_SEQUENCES, brute_force_local_score
 
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "ta01-align.json"
 
 
 def _recalculate_score(
-    seq_a: list[str],
-    seq_b: list[str],
+    seq_a: Sequence[str],
+    seq_b: Sequence[str],
     result: AlignmentResult,
     scoring: ScoringConfig,
 ) -> int:
@@ -45,8 +45,8 @@ def _recalculate_score(
 
 
 def _assert_local_invariants(
-    seq_a: list[str],
-    seq_b: list[str],
+    seq_a: Sequence[str],
+    seq_b: Sequence[str],
     result: AlignmentResult,
     scoring: ScoringConfig,
 ) -> None:
@@ -75,28 +75,6 @@ def _assert_local_invariants(
     assert a_indices == list(range(result.interval_a.start, result.interval_a.end))
     assert b_indices == list(range(result.interval_b.start, result.interval_b.end))
     assert _recalculate_score(seq_a, seq_b, result, scoring) == result.score
-
-
-def _brute_force_local_score(
-    seq_a: list[str],
-    seq_b: list[str],
-    scoring: ScoringConfig,
-) -> int:
-    """Oráculo independente: máximo entre 0 e o global de todos os pares de fatias."""
-    n = len(seq_a)
-    m = len(seq_b)
-    best = 0
-    for i1 in range(n):
-        for i2 in range(i1 + 1, n + 1):
-            slice_a = seq_a[i1:i2]
-            for j1 in range(m):
-                for j2 in range(j1 + 1, m + 1):
-                    slice_b = seq_b[j1:j2]
-                    candidate = align_global(slice_a, slice_b, scoring).score
-                    if candidate > best:
-                        best = candidate
-    return best
-
 
 def test_local_empty_inputs() -> None:
     scoring = ScoringConfig()
@@ -210,28 +188,59 @@ def test_local_traceback_stops_at_zero_cell() -> None:
 
 
 @pytest.mark.parametrize(
-    "scoring",
+    ("seq_a", "seq_b", "columns"),
     [
-        ScoringConfig(match=2, mismatch=-1, gap=-2),
-        ScoringConfig(match=1, mismatch=0, gap=-1),
-        ScoringConfig(match=3, mismatch=-5, gap=-2),
-        ScoringConfig(match=2, mismatch=-2, gap=-1),
+        (
+            "ABA",
+            "ABBA",
+            (
+                AlignmentColumn("match", 0, 0),
+                AlignmentColumn("gap", None, 1),
+                AlignmentColumn("match", 1, 2),
+                AlignmentColumn("match", 2, 3),
+            ),
+        ),
+        (
+            "ABBA",
+            "ABA",
+            (
+                AlignmentColumn("match", 0, 0),
+                AlignmentColumn("gap", 1, None),
+                AlignmentColumn("match", 2, 1),
+                AlignmentColumn("match", 3, 2),
+            ),
+        ),
+        (
+            "ABAB",
+            "BAAB",
+            (
+                AlignmentColumn("match", 0, 1),
+                AlignmentColumn("gap", 1, None),
+                AlignmentColumn("match", 2, 2),
+                AlignmentColumn("match", 3, 3),
+            ),
+        ),
     ],
+    ids=["diagonal-over-left", "diagonal-over-up", "up-over-left"],
 )
-def test_local_matches_enumerative_oracle_and_symmetry(scoring: ScoringConfig) -> None:
-    alphabet = ("A", "B")
-    sequences = [
-        list(seq)
-        for length in range(0, 4)
-        for seq in itertools.product(alphabet, repeat=length)
-    ]
+def test_local_traceback_breaks_predecessor_ties(
+    seq_a: str, seq_b: str, columns: tuple[AlignmentColumn, ...]
+) -> None:
+    scoring = ScoringConfig(match=2, mismatch=-2, gap=-1)
+    result = align_local(seq_a, seq_b, scoring)
+    _assert_local_invariants(seq_a, seq_b, result, scoring)
+    assert result.score == 5
+    assert result.columns == columns
 
-    for seq_a in sequences:
-        for seq_b in sequences:
+
+@pytest.mark.parametrize("scoring", ORACLE_SCORINGS)
+def test_local_matches_enumerative_oracle_and_symmetry(scoring: ScoringConfig) -> None:
+    for seq_a in SMALL_SEQUENCES:
+        for seq_b in SMALL_SEQUENCES:
             result = align_local(seq_a, seq_b, scoring)
-            expected_score = _brute_force_local_score(seq_a, seq_b, scoring)
-            assert result.score == expected_score
+            expected_score = brute_force_local_score(seq_a, seq_b, scoring)
+            assert result.score == expected_score, (seq_a, seq_b)
             _assert_local_invariants(seq_a, seq_b, result, scoring)
 
             swapped = align_local(seq_b, seq_a, scoring)
-            assert swapped.score == result.score
+            assert swapped.score == result.score, (seq_a, seq_b)

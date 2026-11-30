@@ -23,15 +23,18 @@
     }
   },
   "environment_and_toolchain": {
-    "host_os": "Windows 11 Pro x86-64 (10.0.26100)",
+    "host_os": "Windows 11 Pro x86-64 (10.0.26300 / Windows-11-10.0.26300-SP0)",
     "python_runtime": "CPython 3.12.10 (AMD64)",
     "compilation_environment": "Docker Desktop 4.99.0 Engine 29.9.3 (linux/amd64) — container Alpine Linux (imagem local postgres:17-alpine, ID e5d2edd28b1f)",
     "c_compiler": "gcc (Alpine 15.2.0) 15.2.0 (target: x86_64-alpine-linux-musl)",
     "disassembler": "GNU objdump (GNU Binutils) 2.45.1 (-d -M intel --no-show-raw-insn)",
     "safety_policy": "Compilação apenas para objetos relocáveis ELF64 x86-64 (-c, arquivos .o) e desmontagem estática via objdump. Nenhum binário de amostra é vinculado ou executado.",
-    "reproduce_listings_command": "docker run --rm -v \"${PWD}:/work\" -w /work postgres:17-alpine sh -c \"apk add --no-cache gcc musl-dev binutils >/dev/null && mkdir -p datasets/listings datasets/build && FLAGS='-fno-asynchronous-unwind-tables -fno-ident -fno-stack-protector -fcf-protection=none' && gcc -O0 $FLAGS -c datasets/src/telemetry_v1.c -o datasets/build/telemetry_v1_o0.o && gcc -O2 $FLAGS -c datasets/src/telemetry_v1.c -o datasets/build/telemetry_v1_o2.o && gcc -O0 $FLAGS -c datasets/src/telemetry_v2.c -o datasets/build/telemetry_v2_o0.o && gcc -O2 $FLAGS -c datasets/src/telemetry_v2.c -o datasets/build/telemetry_v2_o2.o && gcc -O0 $FLAGS -c datasets/src/sensor_scale_control.c -o datasets/build/sensor_scale_control_o0.o && gcc -O2 $FLAGS -c datasets/src/sensor_scale_control.c -o datasets/build/sensor_scale_control_o2.o && for n in telemetry_v1_o0 telemetry_v1_o2 telemetry_v2_o0 telemetry_v2_o2 sensor_scale_control_o0 sensor_scale_control_o2; do objdump -d -M intel --no-show-raw-insn datasets/build/${n}.o > datasets/listings/${n}.objdump.txt; done && rm -rf datasets/build\"",
+    "reproduce_listings_command": "docker run --rm -v .:/work -w /work postgres:17-alpine sh datasets/generate_listings.sh",
     "reproduce_experiments_command": "python -m datasets.run_experiments",
-    "verify_experiments_command": "python -m datasets.run_experiments --check"
+    "verify_experiments_command": "python -m datasets.run_experiments --check",
+    "verify_docker_command": "python -m datasets.run_experiments --verify-docker",
+    "compile_in_docker_command": "python -m datasets.run_experiments --compile-in-docker",
+    "rebuild_fixtures_command": "python -m datasets.run_experiments --rebuild-fixtures"
   },
   "fixtures": [
     {
@@ -53,7 +56,9 @@
         "elf_object_format": "elf64-x86-64 (relocatable .o, não executado)",
         "elf_object_sha256": "c3df63a295173d15999bd9a761e4c66e0031607f11cb1e933e478acd52c64d48",
         "listing_path": "datasets/listings/telemetry_v1_o0.objdump.txt",
-        "listing_sha256": "686394f28385b784366d66876c1b57437a97dcf2723d01e8f85a9c45869ea862"
+        "listing_sha256": "686394f28385b784366d66876c1b57437a97dcf2723d01e8f85a9c45869ea862",
+        "c_source_sha256_crlf": "addafb32d7ed1469be7e94e4133f9e422b41cf040d6c01322d10ffe357a25ab1",
+        "listing_sha256_crlf": "5ca6ad8114021076de3b84546ec4a7785750a32ce296c7772112aa2b7e6878ec"
       },
       "region": {
         "section": ".text",
@@ -68,11 +73,13 @@
       "files": {
         "text": {
           "path": "datasets/fixtures/telemetry_v1_o0.txt",
-          "sha256": "2ded705eb6fed8dd508b5924a1e69e08cd14555a8eb7f4258048afbead571a30"
+          "sha256": "2ded705eb6fed8dd508b5924a1e69e08cd14555a8eb7f4258048afbead571a30",
+          "sha256_crlf": "71859df9696b5aea72c52111d9ca8f021c6a73ea06fdd149b47b9716ba275e5c"
         },
         "json": {
           "path": "datasets/fixtures/telemetry_v1_o0.json",
-          "sha256": "2d7de3f5e456411dcdcf0dfcb99ffcfc7deaa12657cce8d0389601211dbc66e1"
+          "sha256": "2d7de3f5e456411dcdcf0dfcb99ffcfc7deaa12657cce8d0389601211dbc66e1",
+          "sha256_crlf": "52f041f68046e100fafba27ad0f51a2dc7269a440e2f18ec69e1df6ba05efa16"
         }
       }
     },
@@ -95,7 +102,9 @@
         "elf_object_format": "elf64-x86-64 (relocatable .o, não executado)",
         "elf_object_sha256": "55ce90829994d41f3b258e427e76248c2b985f1acbd2893e607a89fb5a9c42be",
         "listing_path": "datasets/listings/telemetry_v1_o2.objdump.txt",
-        "listing_sha256": "817cc74763b6d8c7a231e92c7fe29bbbd682c186ea871e760d1cea2d9fbe3916"
+        "listing_sha256": "817cc74763b6d8c7a231e92c7fe29bbbd682c186ea871e760d1cea2d9fbe3916",
+        "c_source_sha256_crlf": "addafb32d7ed1469be7e94e4133f9e422b41cf040d6c01322d10ffe357a25ab1",
+        "listing_sha256_crlf": "2f3904449eeacab5cfc0ce6822dd056088565fcac482cefe277b0d7c0b9ae61f"
       },
       "region": {
         "section": ".text",
@@ -110,11 +119,13 @@
       "files": {
         "text": {
           "path": "datasets/fixtures/telemetry_v1_o2.txt",
-          "sha256": "d2007ad4e187b08ce2cdeee6c4898b761c6a561bac78e1f1b8fe87cbde6b7cc7"
+          "sha256": "d2007ad4e187b08ce2cdeee6c4898b761c6a561bac78e1f1b8fe87cbde6b7cc7",
+          "sha256_crlf": "8de8ea81fb88f123303c3444081ebeb7f3a3585c4bbfd8b2bc0a44912d9a0db7"
         },
         "json": {
           "path": "datasets/fixtures/telemetry_v1_o2.json",
-          "sha256": "36bcf0da9773a647698af20f63cf10b352d7f228dcdf4914817eb67f497a2d62"
+          "sha256": "36bcf0da9773a647698af20f63cf10b352d7f228dcdf4914817eb67f497a2d62",
+          "sha256_crlf": "01fb872d2fb8a8a53d219d199175b122b81510fd09086e74f1cfcd0775d3f3d0"
         }
       }
     },
@@ -137,7 +148,9 @@
         "elf_object_format": "elf64-x86-64 (relocatable .o, não executado)",
         "elf_object_sha256": "56e70bbc1894fd19f3a10a64f5bffc7beaa597fdc17efec8c2986d74fefe9cb1",
         "listing_path": "datasets/listings/telemetry_v2_o0.objdump.txt",
-        "listing_sha256": "e362e5f8d5879eeed50d26b91565212de0d2c493e45dcdbfaa5b3908948b2769"
+        "listing_sha256": "e362e5f8d5879eeed50d26b91565212de0d2c493e45dcdbfaa5b3908948b2769",
+        "c_source_sha256_crlf": "205de6c5bd05b074cb99972e805262f43c920ab5bbddb77da38318c30e6a2016",
+        "listing_sha256_crlf": "109515b01b3059d56c50493e1fa8bc520933d16562898f1e4aefec633f92ac69"
       },
       "region": {
         "section": ".text",
@@ -152,11 +165,13 @@
       "files": {
         "text": {
           "path": "datasets/fixtures/telemetry_v2_o0.txt",
-          "sha256": "8dbbf29433f808a9a946dd243d668dfabf2e5ed5956f6f9463abee75dbacaed0"
+          "sha256": "8dbbf29433f808a9a946dd243d668dfabf2e5ed5956f6f9463abee75dbacaed0",
+          "sha256_crlf": "09bb532dc2ac2c85e122f763e3b789194a64af97222173cb2f5f1130299b8636"
         },
         "json": {
           "path": "datasets/fixtures/telemetry_v2_o0.json",
-          "sha256": "487e9f439809b1518e44ae6f5a17dff12c5dfa482f21feaf8ce18d72593dda6f"
+          "sha256": "487e9f439809b1518e44ae6f5a17dff12c5dfa482f21feaf8ce18d72593dda6f",
+          "sha256_crlf": "7582f459e62fdc2e3626974b5bcf606c0266716781cf576215adb378e828c040"
         }
       }
     },
@@ -179,7 +194,9 @@
         "elf_object_format": "elf64-x86-64 (relocatable .o, não executado)",
         "elf_object_sha256": "d988c400dfed0c803a1fcabf8ef9a9b2a6232b7930ee18ca5fa2fe4d5720192d",
         "listing_path": "datasets/listings/telemetry_v2_o2.objdump.txt",
-        "listing_sha256": "28f28be2228fe596f118f35bd88c58a4b35a8aff61810ab510beda902893c161"
+        "listing_sha256": "28f28be2228fe596f118f35bd88c58a4b35a8aff61810ab510beda902893c161",
+        "c_source_sha256_crlf": "205de6c5bd05b074cb99972e805262f43c920ab5bbddb77da38318c30e6a2016",
+        "listing_sha256_crlf": "cae2debe7e1198ba3855549d22b9e2c9d59d3733851590e1cd23d85e4af127fe"
       },
       "region": {
         "section": ".text",
@@ -194,11 +211,13 @@
       "files": {
         "text": {
           "path": "datasets/fixtures/telemetry_v2_o2.txt",
-          "sha256": "9240224aa1e958c1c6abb53df4efc6bd905343ed8aef8e3e58143612da62fc5c"
+          "sha256": "9240224aa1e958c1c6abb53df4efc6bd905343ed8aef8e3e58143612da62fc5c",
+          "sha256_crlf": "cf4594e144d119ac6f126e06e990c6b62ad3832502e02a9d7f3b53fff416d161"
         },
         "json": {
           "path": "datasets/fixtures/telemetry_v2_o2.json",
-          "sha256": "efaa2fd0da863b17aa89b43bff8d8ff2dd7333cf1b45dc41cd0542c53991cb86"
+          "sha256": "efaa2fd0da863b17aa89b43bff8d8ff2dd7333cf1b45dc41cd0542c53991cb86",
+          "sha256_crlf": "e2b3f58a2e818188d1ad0cf9c8eeca702fb3fb618940ffdee5fbea503f66f53a"
         }
       }
     },
@@ -221,7 +240,9 @@
         "elf_object_format": "elf64-x86-64 (relocatable .o, não executado)",
         "elf_object_sha256": "9035d37dba9b9663bef505d33ebc37ed4bf6f1b97c770b6ae4517cd26414ae1b",
         "listing_path": "datasets/listings/sensor_scale_control_o0.objdump.txt",
-        "listing_sha256": "5bce9bb5ccbfcbcc664387ff95dd99091b2b4418714bb3990b521251c0ef6ffa"
+        "listing_sha256": "5bce9bb5ccbfcbcc664387ff95dd99091b2b4418714bb3990b521251c0ef6ffa",
+        "c_source_sha256_crlf": "14b76b75ab9705329552cc087a7ff5d9072d93b5b4cf78b6c849544976bb3203",
+        "listing_sha256_crlf": "a84d8136fe3f68ebda29db12176560050a5cfe7434df0da00b1e7a5821199ed3"
       },
       "region": {
         "section": ".text",
@@ -236,11 +257,13 @@
       "files": {
         "text": {
           "path": "datasets/fixtures/sensor_scale_control_o0.txt",
-          "sha256": "71330957618f22a5b1b81f232dfd1025de17e2a1a557ad2d3e92c3f5a9ce6554"
+          "sha256": "71330957618f22a5b1b81f232dfd1025de17e2a1a557ad2d3e92c3f5a9ce6554",
+          "sha256_crlf": "b4932ba47d051d05496915dfae3d4dae2be7f072dc21eae854c31b838843f380"
         },
         "json": {
           "path": "datasets/fixtures/sensor_scale_control_o0.json",
-          "sha256": "95eb5c7965d64a3e7d3cb94f4a6d7b34d00c5d92a6c48a19f86cf347bf8df054"
+          "sha256": "95eb5c7965d64a3e7d3cb94f4a6d7b34d00c5d92a6c48a19f86cf347bf8df054",
+          "sha256_crlf": "980763a05854b5046fd88099299cc4ccf5fe2bf8a5ae7f621abd270d495e6e81"
         }
       }
     },
@@ -263,7 +286,9 @@
         "elf_object_format": "elf64-x86-64 (relocatable .o, não executado)",
         "elf_object_sha256": "b23a37e18a986118ebcfbc5cd3653cb3cbcc6cebd3394b895d67dde9547569f0",
         "listing_path": "datasets/listings/sensor_scale_control_o2.objdump.txt",
-        "listing_sha256": "33bd010c2ed1652c95f297d5f413303ac24b74cd6208575d0a711a534142715f"
+        "listing_sha256": "33bd010c2ed1652c95f297d5f413303ac24b74cd6208575d0a711a534142715f",
+        "c_source_sha256_crlf": "14b76b75ab9705329552cc087a7ff5d9072d93b5b4cf78b6c849544976bb3203",
+        "listing_sha256_crlf": "64a1b61162f91bc83fe8de5afb3f418843c74c2a06f337e3b62cdf32189bfc43"
       },
       "region": {
         "section": ".text",
@@ -278,11 +303,13 @@
       "files": {
         "text": {
           "path": "datasets/fixtures/sensor_scale_control_o2.txt",
-          "sha256": "db5cee5a618ac23771ae59932138cd4ee14ff8108a40f59b2824853fefb16916"
+          "sha256": "db5cee5a618ac23771ae59932138cd4ee14ff8108a40f59b2824853fefb16916",
+          "sha256_crlf": "e754d07287f17ae4bb658a9cd00fc7f12daaa294ee417a44b7cb2e04ed7d27f6"
         },
         "json": {
           "path": "datasets/fixtures/sensor_scale_control_o2.json",
-          "sha256": "47bef0d45810160726609825b91baec6a2c13169cf6f75ac5c3cd74b700a35f1"
+          "sha256": "47bef0d45810160726609825b91baec6a2c13169cf6f75ac5c3cd74b700a35f1",
+          "sha256_crlf": "6fbb37c9792e44c2e893e4ed6efba27e855ca5f903811ed6724be5ac6f8e9c50"
         }
       }
     },
@@ -293,7 +320,15 @@
       "dialect": "x86-64-intel",
       "origin": {
         "type": "synthetic_contract_reference",
-        "reference": "ThreatAlign-Proposta.md §3.3 / backend/tests/fixtures/ta01-align.json"
+        "reference": "ThreatAlign-Proposta.md §3.3 / backend/tests/fixtures/ta01-align.json",
+        "instructions": [
+          "PUSH RBP",
+          "MOV RBP, RSP",
+          "MOV EAX, 10",
+          "ADD EAX, 5",
+          "POP RBP",
+          "RET"
+        ]
       },
       "region": {
         "section": "N/A (fixture sintética)",
@@ -308,11 +343,13 @@
       "files": {
         "text": {
           "path": "datasets/fixtures/synthetic_prologue_base.txt",
-          "sha256": "447f7a33621bb97e0502bce43e4f54d9c4c03fac872ff90c73a3a3f0f2d704fe"
+          "sha256": "447f7a33621bb97e0502bce43e4f54d9c4c03fac872ff90c73a3a3f0f2d704fe",
+          "sha256_crlf": "08b1a62ff0d2ae18da739c979d97f2c101973d70ed9cec7a88633c5a5f3c2356"
         },
         "json": {
           "path": "datasets/fixtures/synthetic_prologue_base.json",
-          "sha256": "93a7616ef86b5b0acb6a22b6e0e1dc9ad088b0fa3d47fd46a6599293c08e601e"
+          "sha256": "93a7616ef86b5b0acb6a22b6e0e1dc9ad088b0fa3d47fd46a6599293c08e601e",
+          "sha256_crlf": "f92acf4152ef95c12db76cc43c277506f478dea173b1fb7861ca9b55963549b5"
         }
       }
     },
@@ -323,7 +360,16 @@
       "dialect": "x86-64-intel",
       "origin": {
         "type": "synthetic_contract_reference",
-        "reference": "ThreatAlign-Proposta.md §3.3 / backend/tests/fixtures/ta01-align.json"
+        "reference": "ThreatAlign-Proposta.md §3.3 / backend/tests/fixtures/ta01-align.json",
+        "instructions": [
+          "PUSH RBP",
+          "MOV RBP, RSP",
+          "MOV EAX, 10",
+          "ADD EAX, 5",
+          "NOP",
+          "POP RBP",
+          "RET"
+        ]
       },
       "region": {
         "section": "N/A (fixture sintética)",
@@ -338,11 +384,13 @@
       "files": {
         "text": {
           "path": "datasets/fixtures/synthetic_prologue_nop.txt",
-          "sha256": "5ccd0635e295be599e7378781b9be367f2e61147cc214e8719d8557c2f21c25b"
+          "sha256": "5ccd0635e295be599e7378781b9be367f2e61147cc214e8719d8557c2f21c25b",
+          "sha256_crlf": "b40f11096a5d85e77b9f3e3f2c03bb2e3659117eca0fde1db1f6808257786f36"
         },
         "json": {
           "path": "datasets/fixtures/synthetic_prologue_nop.json",
-          "sha256": "a4fe7d0f06681df4ee5cc0df92d61a02d4c8bebf45bdb9331e8af02b456473bc"
+          "sha256": "a4fe7d0f06681df4ee5cc0df92d61a02d4c8bebf45bdb9331e8af02b456473bc",
+          "sha256_crlf": "4fb75f5118176e3c7471a001c1103d42ec2e0aeb55f4ecd22b7e042609d47c58"
         }
       }
     },
@@ -353,7 +401,12 @@
       "dialect": "x86-64-intel",
       "origin": {
         "type": "synthetic_contract_reference",
-        "reference": "ThreatAlign-Plano.md §4 / docs/requisitos.md RF-04 / docs/algoritmos.md §3.6"
+        "reference": "ThreatAlign-Plano.md §4 / docs/requisitos.md RF-04 / docs/algoritmos.md §3.6",
+        "instructions": [
+          "PUSH",
+          "ADD",
+          "RET"
+        ]
       },
       "region": {
         "section": "N/A (fixture sintética)",
@@ -368,11 +421,13 @@
       "files": {
         "text": {
           "path": "datasets/fixtures/synthetic_flank_a.txt",
-          "sha256": "4933600b6ed41a2cb64ab1826e511eb096d1b7f1785f5a33e364e0956d4a2f52"
+          "sha256": "4933600b6ed41a2cb64ab1826e511eb096d1b7f1785f5a33e364e0956d4a2f52",
+          "sha256_crlf": "7e6e678d50e8a6cbef10d8a643b9883017a22261ddf3649ed59dd4585c2d32d2"
         },
         "json": {
           "path": "datasets/fixtures/synthetic_flank_a.json",
-          "sha256": "ab609dc14a7720b6dc8b404d50236370aad6a56547f469f1ea2b58c8bc5af0ef"
+          "sha256": "ab609dc14a7720b6dc8b404d50236370aad6a56547f469f1ea2b58c8bc5af0ef",
+          "sha256_crlf": "82740ffd2b73e3d10f110f7681d3b41f792ed1370af587525b41fd1afc275295"
         }
       }
     },
@@ -383,7 +438,12 @@
       "dialect": "x86-64-intel",
       "origin": {
         "type": "synthetic_contract_reference",
-        "reference": "ThreatAlign-Plano.md §4 / docs/requisitos.md RF-04 / docs/algoritmos.md §3.6"
+        "reference": "ThreatAlign-Plano.md §4 / docs/requisitos.md RF-04 / docs/algoritmos.md §3.6",
+        "instructions": [
+          "NOP",
+          "ADD",
+          "MOV"
+        ]
       },
       "region": {
         "section": "N/A (fixture sintética)",
@@ -398,11 +458,13 @@
       "files": {
         "text": {
           "path": "datasets/fixtures/synthetic_flank_b.txt",
-          "sha256": "419d75d2dbc824e5d771347740718a17ca4a528ea821b313e410633292532397"
+          "sha256": "419d75d2dbc824e5d771347740718a17ca4a528ea821b313e410633292532397",
+          "sha256_crlf": "8147e6be63ea035a2e8c1743c004ed698e7780c2bb29c516447d5965046f0f70"
         },
         "json": {
           "path": "datasets/fixtures/synthetic_flank_b.json",
-          "sha256": "9eb95cd433b2d32002a57e02fb106f9d2ca6a5a0b464673ec6d24de96263b0ac"
+          "sha256": "9eb95cd433b2d32002a57e02fb106f9d2ca6a5a0b464673ec6d24de96263b0ac",
+          "sha256_crlf": "eb0e85a7aa376a6c3aa159e089be9e6410b599ffd1bb11fdedc5f3bf9b6112ce"
         }
       }
     }
@@ -508,7 +570,7 @@
         "region": "section .text, <scale_sensor_reading> [0..5)"
       },
       "length_comparable": true,
-      "predefined_objective": "Avaliar o controle sem relação funcional após remoção do boilerplate de pilha (-O2): verificar que a identidade global cai para 20% (1/5, apenas ret/lea) e que o alinhamento local reporta 100% de identidade em um único token com apenas 20% de cobertura."
+      "predefined_objective": "Avaliar o controle sem relação funcional após remoção do boilerplate de pilha (-O2): verificar que a identidade global cai para 20% (1/5, apenas RET nos três modos) e que o alinhamento local reporta 100% de identidade em um único token (RET em literal, LEA em operand_types e opcode) com apenas 20% de cobertura."
     },
     {
       "pair_id": "synthetic_nop_insertion",
@@ -544,5 +606,11 @@
       "length_comparable": true,
       "predefined_objective": "Demonstrar o caso canônico de alinhamento local com escore 2, identidade de 100% em uma única instrução (ADD) e cobertura de 1/3 (33,33%) em cada lado."
     }
-  ]
+  ],
+  "hash_normalization_policy": {
+    "text_artifacts_sha256": "Calculado sobre bytes UTF-8 com final de linha canonico LF (\\n). Verificado offline por --check.",
+    "text_artifacts_sha256_crlf": "Calculado sobre bytes UTF-8 com final de linha CRLF (\\r\\n), correspondente a working tree Windows com git core.autocrlf=true. Verificado offline por --check.",
+    "canonical_originals_sha256": "SHA-256 do array JSON compacto UTF-8 das strings originais (json.dumps(originals, ensure_ascii=False, separators=(',', ':'))), identico a inputs.*.sha256 do servico.",
+    "elf_object_sha256": "SHA-256 dos bytes brutos do objeto relocavel ELF64 (.o) gerado por gcc -c dentro do container Linux x86-64. Validado no manifesto pelo formato 64-hex em --check (sem Docker) e revalidado contra recompilacao real por --verify-docker ou sh datasets/generate_listings.sh."
+  }
 }

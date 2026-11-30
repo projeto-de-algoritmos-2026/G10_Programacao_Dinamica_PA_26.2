@@ -4,6 +4,8 @@ Uso:
     python -m datasets.run_experiments
     python -m datasets.run_experiments --check
     python -m datasets.run_experiments --rebuild-fixtures
+    python -m datasets.run_experiments --verify-docker
+    python -m datasets.run_experiments --compile-in-docker
 """
 
 from __future__ import annotations
@@ -12,9 +14,10 @@ import argparse
 import csv
 import hashlib
 import json
-import platform
 import re
+import subprocess
 import sys
+from io import StringIO
 from pathlib import Path
 from typing import Any
 
@@ -33,11 +36,10 @@ from backend.analysis.service import (
 )
 
 DATASETS_DIR = REPO_ROOT / "datasets"
-SRC_DIR = DATASETS_DIR / "src"
-LISTINGS_DIR = DATASETS_DIR / "listings"
 FIXTURES_DIR = DATASETS_DIR / "fixtures"
 RESULTS_DIR = DATASETS_DIR / "results"
 MANIFEST_PATH = DATASETS_DIR / "manifest.json"
+GENERATE_SCRIPT_REL = "datasets/generate_listings.sh"
 RAW_RESULTS_PATH = RESULTS_DIR / "raw_results.json"
 SUMMARY_CSV_PATH = RESULTS_DIR / "summary_metrics.csv"
 
@@ -45,53 +47,157 @@ ALGORITHMS: tuple[str, ...] = ("needleman_wunsch", "smith_waterman")
 NORMALIZATIONS: tuple[str, ...] = ("literal", "operand_types", "opcode")
 FIXED_SCORING: dict[str, int] = {"match": 2, "mismatch": -1, "gap": -2}
 
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+_OBJDUMP_HEADER_RE = re.compile(r"^(\S+):\s+file format (\S+)\s*$")
+_OBJDUMP_SECTION_RE = re.compile(r"^Disassembly of section (\S+):\s*$")
 _OBJDUMP_SYMBOL_RE = re.compile(r"^[0-9a-fA-F]+\s+<([^>]+)>:\s*$")
 _OBJDUMP_INSN_RE = re.compile(r"^\s*([0-9a-fA-F]+):\s+(.+?)\s*$")
+_SLICE_RE = re.compile(r"^\[(\d+)\.\.(\d+)\)$")
+_DOCKER_SHA_LINE_RE = re.compile(r"^([0-9a-f]{64})\s+datasets/build/([A-Za-z0-9_]+)\.o\s*$")
 
 
-def sha256_file(path: Path) -> str:
-    """Calcula o SHA-256 hexadecimal minúsculo normalizando quebras CRLF para LF."""
-    normalized_bytes = path.read_bytes().replace(b"\r\n", b"\n")
-    return hashlib.sha256(normalized_bytes).hexdigest()
+def compute_text_hashes(path: Path) -> tuple[str, str, str]:
+    """Retorna `(sha256_lf, sha256_crlf, sha256_raw)` para um arquivo de texto UTF-8."""
+    raw_bytes = path.read_bytes()
+    lf_bytes = raw_bytes.replace(b"\r\n", b"\n")
+    crlf_bytes = lf_bytes.replace(b"\n", b"\r\n")
+    return (
+        hashlib.sha256(lf_bytes).hexdigest(),
+        hashlib.sha256(crlf_bytes).hexdigest(),
+        hashlib.sha256(raw_bytes).hexdigest(),
+    )
+
+
+def verify_text_file_hashes(
+    path: Path,
+    *,
+    expected_lf: str,
+    expected_crlf: str | None = None,
+    label: str,
+) -> None:
+    """Valida que o arquivo existe e corresponde ao digest canônico LF (e CRLF no Windows)."""
+    if not path.exists():
+        raise FileNotFoundError(f"Arquivo obrigatório ausente ({label}): {path}")
+
+    actual_lf, actual_crlf, actual_raw = compute_text_hashes(path)
+    if actual_lf != expected_lf:
+        raise AssertionError(
+            f"Hash SHA-256 (LF) divergente para {label} ({path}): "
+            f"esperado {expected_lf}, obtido {actual_lf}"
+        )
+    if expected_crlf is not None and actual_crlf != expected_crlf:
+        raise AssertionError(
+            f"Hash SHA-256 (CRLF) divergente para {label} ({path}): "
+            f"esperado {expected_crlf}, obtido {actual_crlf}"
+        )
+    if actual_raw not in (actual_lf, actual_crlf):
+        raise AssertionError(
+            f"Quebras de linha mistas (LF e CRLF no mesmo arquivo) detectadas em {path}."
+        )
+
+
+def parse_instruction_slice(slice_spec: str, total_count: int, *, context: str) -> tuple[int, int]:
+    """Valida e converte uma fatia `[início..fim)` baseada em zero."""
+    match = _SLICE_RE.match(slice_spec)
+    if match is None:
+        raise AssertionError(
+            f"Fatia de instruções inválida em {context}: '{slice_spec}' (esperado '[início..fim)')."
+        )
+    start = int(match.group(1))
+    end = int(match.group(2))
+    if not (0 <= start < end <= total_count):
+        raise AssertionError(
+            f"Limites da fatia '{slice_spec}' fora do intervalo válido [0..{total_count}) em {context}."
+        )
+    return start, end
 
 
 def extract_listing_region(
     listing_path: Path,
+    *,
+    expected_object_path: str,
+    expected_elf_format: str,
+    expected_section: str,
     expected_symbol: str,
+    expected_slice: str | None = None,
 ) -> tuple[list[str], str, str]:
-    """Extrai as instruções de um símbolo na listagem objdump Intel.
+    """Valida cabeçalho ELF, seção, símbolo e fatia na listagem objdump Intel.
 
-    Retorna `(instructions, start_addr_hex, end_addr_hex_inclusive)`.
+    Retorna `(sliced_instructions, start_addr_hex, last_addr_hex)`.
     """
     text = listing_path.read_text(encoding="utf-8")
-    in_symbol = False
+    header_found: tuple[str, str] | None = None
+    current_section: str | None = None
+    in_target_symbol = False
+    symbol_found_in_section = False
     instructions: list[str] = []
     addresses: list[int] = []
 
     for raw_line in text.splitlines():
-        sym_match = _OBJDUMP_SYMBOL_RE.match(raw_line.strip())
+        stripped = raw_line.strip()
+        if not stripped:
+            continue
+
+        hdr_match = _OBJDUMP_HEADER_RE.match(stripped)
+        if hdr_match is not None:
+            header_found = (hdr_match.group(1), hdr_match.group(2))
+            continue
+
+        sec_match = _OBJDUMP_SECTION_RE.match(stripped)
+        if sec_match is not None:
+            if in_target_symbol:
+                break
+            current_section = sec_match.group(1)
+            continue
+
+        sym_match = _OBJDUMP_SYMBOL_RE.match(stripped)
         if sym_match is not None:
             sym_name = sym_match.group(1)
-            if sym_name == expected_symbol:
-                in_symbol = True
+            if current_section == expected_section and sym_name == expected_symbol:
+                in_target_symbol = True
+                symbol_found_in_section = True
                 continue
-            if in_symbol:
+            if in_target_symbol:
                 break
+            continue
 
-        if in_symbol:
+        if in_target_symbol:
             insn_match = _OBJDUMP_INSN_RE.match(raw_line)
             if insn_match is not None:
-                addr_int = int(insn_match.group(1), 16)
-                insn_text = insn_match.group(2).strip()
-                addresses.append(addr_int)
-                instructions.append(insn_text)
+                addresses.append(int(insn_match.group(1), 16))
+                instructions.append(insn_match.group(2).strip())
 
-    if not instructions:
-        raise ValueError(
-            f"Nenhuma instrução encontrada para o símbolo '<{expected_symbol}>' em {listing_path}."
+    if header_found is None:
+        raise AssertionError(
+            f"Cabeçalho de formato ELF do objdump ausente em {listing_path}."
+        )
+    obj_path_in_listing, elf_fmt_in_listing = header_found
+    if obj_path_in_listing != expected_object_path:
+        raise AssertionError(
+            f"Caminho do objeto no cabeçalho de {listing_path} ('{obj_path_in_listing}') "
+            f"diverge do esperado ('{expected_object_path}')."
+        )
+    if not expected_elf_format.startswith(elf_fmt_in_listing):
+        raise AssertionError(
+            f"Formato ELF em {listing_path} ('{elf_fmt_in_listing}') "
+            f"incompatível com '{expected_elf_format}'."
+        )
+    if not symbol_found_in_section or not instructions:
+        raise AssertionError(
+            f"Símbolo '<{expected_symbol}>' não encontrado na seção '{expected_section}' de {listing_path}."
         )
 
-    return instructions, f"0x{addresses[0]:02x}", f"0x{addresses[-1]:02x}"
+    if expected_slice is None:
+        start_idx, end_idx = 0, len(instructions)
+    else:
+        start_idx, end_idx = parse_instruction_slice(
+            expected_slice,
+            len(instructions),
+            context=f"{listing_path} ({expected_section} <{expected_symbol}>)",
+        )
+    sliced_insns = instructions[start_idx:end_idx]
+    sliced_addrs = addresses[start_idx:end_idx]
+    return sliced_insns, f"0x{sliced_addrs[0]:02x}", f"0x{sliced_addrs[-1]:02x}"
 
 
 def _write_lf_text(path: Path, content: str) -> None:
@@ -99,589 +205,334 @@ def _write_lf_text(path: Path, content: str) -> None:
     path.write_bytes(content.encode("utf-8"))
 
 
-def build_fixtures_and_manifest() -> dict[str, Any]:
-    """Reconstrói os arquivos de fixture (.txt e .json) e o manifesto completo."""
-    FIXTURES_DIR.mkdir(parents=True, exist_ok=True)
-
-    common_flags = (
-        "-fno-asynchronous-unwind-tables -fno-ident -fno-stack-protector -fcf-protection=none"
-    )
-
-    compiled_specs: list[dict[str, Any]] = [
-        {
-            "id": "telemetry_v1_o0",
-            "category": "compiled_c",
-            "title": "Rotina mix_telemetry v1 compilada com -O0",
-            "source_path": "datasets/src/telemetry_v1.c",
-            "symbol": "mix_telemetry",
-            "section": ".text",
-            "optimization": "-O0",
-            "compiler_flags": f"-O0 {common_flags} -c",
-            "compile_command": (
-                f"gcc -O0 {common_flags} -c datasets/src/telemetry_v1.c "
-                "-o datasets/build/telemetry_v1_o0.o"
-            ),
-            "disassemble_command": (
-                "objdump -d -M intel --no-show-raw-insn datasets/build/telemetry_v1_o0.o "
-                "> datasets/listings/telemetry_v1_o0.objdump.txt"
-            ),
-            "listing_path": "datasets/listings/telemetry_v1_o0.objdump.txt",
-            "elf_object_sha256": "c3df63a295173d15999bd9a761e4c66e0031607f11cb1e933e478acd52c64d48",
-        },
-        {
-            "id": "telemetry_v1_o2",
-            "category": "compiled_c",
-            "title": "Rotina mix_telemetry v1 compilada com -O2",
-            "source_path": "datasets/src/telemetry_v1.c",
-            "symbol": "mix_telemetry",
-            "section": ".text",
-            "optimization": "-O2",
-            "compiler_flags": f"-O2 {common_flags} -c",
-            "compile_command": (
-                f"gcc -O2 {common_flags} -c datasets/src/telemetry_v1.c "
-                "-o datasets/build/telemetry_v1_o2.o"
-            ),
-            "disassemble_command": (
-                "objdump -d -M intel --no-show-raw-insn datasets/build/telemetry_v1_o2.o "
-                "> datasets/listings/telemetry_v1_o2.objdump.txt"
-            ),
-            "listing_path": "datasets/listings/telemetry_v1_o2.objdump.txt",
-            "elf_object_sha256": "55ce90829994d41f3b258e427e76248c2b985f1acbd2893e607a89fb5a9c42be",
-        },
-        {
-            "id": "telemetry_v2_o0",
-            "category": "compiled_c",
-            "title": "Rotina mix_telemetry v2 (aparentada à v1) compilada com -O0",
-            "source_path": "datasets/src/telemetry_v2.c",
-            "symbol": "mix_telemetry",
-            "section": ".text",
-            "optimization": "-O0",
-            "compiler_flags": f"-O0 {common_flags} -c",
-            "compile_command": (
-                f"gcc -O0 {common_flags} -c datasets/src/telemetry_v2.c "
-                "-o datasets/build/telemetry_v2_o0.o"
-            ),
-            "disassemble_command": (
-                "objdump -d -M intel --no-show-raw-insn datasets/build/telemetry_v2_o0.o "
-                "> datasets/listings/telemetry_v2_o0.objdump.txt"
-            ),
-            "listing_path": "datasets/listings/telemetry_v2_o0.objdump.txt",
-            "elf_object_sha256": "56e70bbc1894fd19f3a10a64f5bffc7beaa597fdc17efec8c2986d74fefe9cb1",
-        },
-        {
-            "id": "telemetry_v2_o2",
-            "category": "compiled_c",
-            "title": "Rotina mix_telemetry v2 (aparentada à v1) compilada com -O2",
-            "source_path": "datasets/src/telemetry_v2.c",
-            "symbol": "mix_telemetry",
-            "section": ".text",
-            "optimization": "-O2",
-            "compiler_flags": f"-O2 {common_flags} -c",
-            "compile_command": (
-                f"gcc -O2 {common_flags} -c datasets/src/telemetry_v2.c "
-                "-o datasets/build/telemetry_v2_o2.o"
-            ),
-            "disassemble_command": (
-                "objdump -d -M intel --no-show-raw-insn datasets/build/telemetry_v2_o2.o "
-                "> datasets/listings/telemetry_v2_o2.objdump.txt"
-            ),
-            "listing_path": "datasets/listings/telemetry_v2_o2.objdump.txt",
-            "elf_object_sha256": "d988c400dfed0c803a1fcabf8ef9a9b2a6232b7930ee18ca5fa2fe4d5720192d",
-        },
-        {
-            "id": "sensor_scale_control_o0",
-            "category": "compiled_c",
-            "title": "Rotina scale_sensor_reading (controle não relacionado) compilada com -O0",
-            "source_path": "datasets/src/sensor_scale_control.c",
-            "symbol": "scale_sensor_reading",
-            "section": ".text",
-            "optimization": "-O0",
-            "compiler_flags": f"-O0 {common_flags} -c",
-            "compile_command": (
-                f"gcc -O0 {common_flags} -c datasets/src/sensor_scale_control.c "
-                "-o datasets/build/sensor_scale_control_o0.o"
-            ),
-            "disassemble_command": (
-                "objdump -d -M intel --no-show-raw-insn datasets/build/sensor_scale_control_o0.o "
-                "> datasets/listings/sensor_scale_control_o0.objdump.txt"
-            ),
-            "listing_path": "datasets/listings/sensor_scale_control_o0.objdump.txt",
-            "elf_object_sha256": "9035d37dba9b9663bef505d33ebc37ed4bf6f1b97c770b6ae4517cd26414ae1b",
-        },
-        {
-            "id": "sensor_scale_control_o2",
-            "category": "compiled_c",
-            "title": "Rotina scale_sensor_reading (controle não relacionado) compilada com -O2",
-            "source_path": "datasets/src/sensor_scale_control.c",
-            "symbol": "scale_sensor_reading",
-            "section": ".text",
-            "optimization": "-O2",
-            "compiler_flags": f"-O2 {common_flags} -c",
-            "compile_command": (
-                f"gcc -O2 {common_flags} -c datasets/src/sensor_scale_control.c "
-                "-o datasets/build/sensor_scale_control_o2.o"
-            ),
-            "disassemble_command": (
-                "objdump -d -M intel --no-show-raw-insn datasets/build/sensor_scale_control_o2.o "
-                "> datasets/listings/sensor_scale_control_o2.objdump.txt"
-            ),
-            "listing_path": "datasets/listings/sensor_scale_control_o2.objdump.txt",
-            "elf_object_sha256": "b23a37e18a986118ebcfbc5cd3653cb3cbcc6cebd3394b895d67dde9547569f0",
-        },
-    ]
-
-    synthetic_specs: list[dict[str, Any]] = [
-        {
-            "id": "synthetic_prologue_base",
-            "category": "synthetic",
-            "title": "Recorte sintético base de 6 instruções (proposta §3.3 e contrato TA-01)",
-            "origin": "ThreatAlign-Proposta.md §3.3 / backend/tests/fixtures/ta01-align.json",
-            "region": "recorte integral [0..6)",
-            "instructions": [
-                "PUSH RBP",
-                "MOV RBP, RSP",
-                "MOV EAX, 10",
-                "ADD EAX, 5",
-                "POP RBP",
-                "RET",
-            ],
-        },
-        {
-            "id": "synthetic_prologue_nop",
-            "category": "synthetic",
-            "title": "Recorte sintético com inserção de NOP (7 instruções, proposta §3.3 e contrato TA-01)",
-            "origin": "ThreatAlign-Proposta.md §3.3 / backend/tests/fixtures/ta01-align.json",
-            "region": "recorte integral [0..7)",
-            "instructions": [
-                "PUSH RBP",
-                "MOV RBP, RSP",
-                "MOV EAX, 10",
-                "ADD EAX, 5",
-                "NOP",
-                "POP RBP",
-                "RET",
-            ],
-        },
-        {
-            "id": "synthetic_flank_a",
-            "category": "synthetic",
-            "title": "Recorte sintético A com apenas ADD em comum ([PUSH, ADD, RET], plano §4 e RF-04)",
-            "origin": "ThreatAlign-Plano.md §4 / docs/requisitos.md RF-04 / docs/algoritmos.md §3.6",
-            "region": "recorte integral [0..3)",
-            "instructions": ["PUSH", "ADD", "RET"],
-        },
-        {
-            "id": "synthetic_flank_b",
-            "category": "synthetic",
-            "title": "Recorte sintético B com apenas ADD em comum ([NOP, ADD, MOV], plano §4 e RF-04)",
-            "origin": "ThreatAlign-Plano.md §4 / docs/requisitos.md RF-04 / docs/algoritmos.md §3.6",
-            "region": "recorte integral [0..3)",
-            "instructions": ["NOP", "ADD", "MOV"],
-        },
-    ]
-
-    fixtures_manifest: list[dict[str, Any]] = []
-
-    for spec in compiled_specs:
-        listing_file = REPO_ROOT / spec["listing_path"]
-        source_file = REPO_ROOT / spec["source_path"]
-        instructions, start_addr, end_addr = extract_listing_region(
-            listing_file, spec["symbol"]
+def load_manifest() -> dict[str, Any]:
+    """Carrega e valida a estrutura básica do manifesto versionado."""
+    if not MANIFEST_PATH.exists():
+        raise FileNotFoundError(
+            f"Manifesto obrigatório ausente: {MANIFEST_PATH}. "
+            "O manifesto é a fonte de verdade pré-registrada e não pode estar ausente."
         )
+    manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict) or "fixtures" not in manifest or "pairs" not in manifest:
+        raise AssertionError(f"Estrutura inválida no manifesto {MANIFEST_PATH}.")
 
-        txt_rel = f"datasets/fixtures/{spec['id']}.txt"
-        json_rel = f"datasets/fixtures/{spec['id']}.json"
-        txt_path = REPO_ROOT / txt_rel
-        json_path = REPO_ROOT / json_rel
-
-        _write_lf_text(txt_path, "\n".join(instructions) + "\n")
-        _write_lf_text(
-            json_path,
-            json.dumps(instructions, indent=2, ensure_ascii=False) + "\n",
+    params = manifest.get("fixed_parameters", {})
+    if (
+        params.get("contract_version") != CONTRACT_VERSION
+        or params.get("algorithm_version") != ALGORITHM_VERSION
+        or params.get("normalization_version") != NORMALIZATION_VERSION
+        or tuple(params.get("algorithms", ())) != ALGORITHMS
+        or tuple(params.get("normalizations", ())) != NORMALIZATIONS
+        or params.get("scoring") != FIXED_SCORING
+    ):
+        raise AssertionError(
+            "Os parâmetros fixos em datasets/manifest.json divergem do protocolo TA-10."
         )
-
-        fixtures_manifest.append(
-            {
-                "id": spec["id"],
-                "category": spec["category"],
-                "title": spec["title"],
-                "dialect": "x86-64-intel",
-                "origin": {
-                    "type": "c_source_disassembly",
-                    "c_source_path": spec["source_path"],
-                    "c_source_sha256": sha256_file(source_file),
-                    "compiler": "gcc (Alpine 15.2.0) 15.2.0",
-                    "target_triple": "x86_64-alpine-linux-musl",
-                    "disassembler": "GNU objdump (GNU Binutils) 2.45.1",
-                    "optimization": spec["optimization"],
-                    "compiler_flags": spec["compiler_flags"],
-                    "compile_command": spec["compile_command"],
-                    "disassemble_command": spec["disassemble_command"],
-                    "elf_object_format": "elf64-x86-64 (relocatable .o, não executado)",
-                    "elf_object_sha256": spec["elf_object_sha256"],
-                    "listing_path": spec["listing_path"],
-                    "listing_sha256": sha256_file(listing_file),
-                },
-                "region": {
-                    "section": spec["section"],
-                    "symbol": spec["symbol"],
-                    "start_address": start_addr,
-                    "last_instruction_address": end_addr,
-                    "instruction_slice": f"[0..{len(instructions)})",
-                    "extraction_rule": (
-                        f"Seção {spec['section']}, símbolo <{spec['symbol']}> completo; "
-                        "remoção do cabeçalho do objdump e do prefixo hexadecimal de endereço "
-                        "conforme docs/contratos.md."
-                    ),
-                },
-                "instruction_count": len(instructions),
-                "canonical_originals_sha256": compute_originals_sha256(instructions),
-                "files": {
-                    "text": {
-                        "path": txt_rel,
-                        "sha256": sha256_file(txt_path),
-                    },
-                    "json": {
-                        "path": json_rel,
-                        "sha256": sha256_file(json_path),
-                    },
-                },
-            }
-        )
-
-    for spec in synthetic_specs:
-        instructions = list(spec["instructions"])
-        txt_rel = f"datasets/fixtures/{spec['id']}.txt"
-        json_rel = f"datasets/fixtures/{spec['id']}.json"
-        txt_path = REPO_ROOT / txt_rel
-        json_path = REPO_ROOT / json_rel
-
-        _write_lf_text(txt_path, "\n".join(instructions) + "\n")
-        _write_lf_text(
-            json_path,
-            json.dumps(instructions, indent=2, ensure_ascii=False) + "\n",
-        )
-
-        fixtures_manifest.append(
-            {
-                "id": spec["id"],
-                "category": spec["category"],
-                "title": spec["title"],
-                "dialect": "x86-64-intel",
-                "origin": {
-                    "type": "synthetic_contract_reference",
-                    "reference": spec["origin"],
-                },
-                "region": {
-                    "section": "N/A (fixture sintética)",
-                    "symbol": spec["id"],
-                    "start_address": None,
-                    "last_instruction_address": None,
-                    "instruction_slice": f"[0..{len(instructions)})",
-                    "extraction_rule": spec["region"],
-                },
-                "instruction_count": len(instructions),
-                "canonical_originals_sha256": compute_originals_sha256(instructions),
-                "files": {
-                    "text": {
-                        "path": txt_rel,
-                        "sha256": sha256_file(txt_path),
-                    },
-                    "json": {
-                        "path": json_rel,
-                        "sha256": sha256_file(json_path),
-                    },
-                },
-            }
-        )
-
-    pairs_manifest: list[dict[str, Any]] = [
-        {
-            "pair_id": "related_telemetry_o0",
-            "category": "related_versions",
-            "title": "Par relacionado em -O0: mix_telemetry v1 vs mix_telemetry v2",
-            "side_a": {
-                "fixture_id": "telemetry_v1_o0",
-                "default_format": "text",
-                "region": "section .text, <mix_telemetry> [0..16)",
-            },
-            "side_b": {
-                "fixture_id": "telemetry_v2_o0",
-                "default_format": "json",
-                "region": "section .text, <mix_telemetry> [0..18)",
-            },
-            "length_comparable": True,
-            "predefined_objective": (
-                "Avaliar a recuperação de correspondência estrutural entre duas versões "
-                "aparentadas da mesma rotina sob -O0 quando constantes imediatas mudam, "
-                "uma etapa aritmética é inserida e a máscara final troca imediato por registrador."
-            ),
-        },
-        {
-            "pair_id": "related_telemetry_o2",
-            "category": "related_versions",
-            "title": "Par relacionado em -O2: mix_telemetry v1 vs mix_telemetry v2",
-            "side_a": {
-                "fixture_id": "telemetry_v1_o2",
-                "default_format": "text",
-                "region": "section .text, <mix_telemetry> [0..5)",
-            },
-            "side_b": {
-                "fixture_id": "telemetry_v2_o2",
-                "default_format": "json",
-                "region": "section .text, <mix_telemetry> [0..7)",
-            },
-            "length_comparable": True,
-            "predefined_objective": (
-                "Avaliar o efeito progressivo dos modos literal, operand_types e opcode em "
-                "código otimizado (-O2), onde a realocação de registradores (eax -> edx) e "
-                "mudança de imediatos derrubam o modo literal, mas preservam a assinatura tipada e de opcodes."
-            ),
-        },
-        {
-            "pair_id": "same_source_telemetry_v1_o0_vs_o2",
-            "category": "optimization_levels_same_source",
-            "title": "Mesma fonte C (telemetry_v1.c): compilação -O0 vs -O2",
-            "side_a": {
-                "fixture_id": "telemetry_v1_o0",
-                "default_format": "text",
-                "region": "section .text, <mix_telemetry> [0..16)",
-            },
-            "side_b": {
-                "fixture_id": "telemetry_v1_o2",
-                "default_format": "json",
-                "region": "section .text, <mix_telemetry> [0..5)",
-            },
-            "length_comparable": False,
-            "predefined_objective": (
-                "Medir o impacto de otimizações do compilador (-O0 vs -O2) sobre a mesma fonte C: "
-                "eliminação de prólogo/epílogo e spills de pilha ([rbp-*] -> registradores) e "
-                "fusão de instruções (add/sub/mov -> lea), contrastando a penalidade de lacunas "
-                "no alinhamento global com o isolamento de subtrecho no alinhamento local."
-            ),
-        },
-        {
-            "pair_id": "same_source_telemetry_v2_o0_vs_o2",
-            "category": "optimization_levels_same_source",
-            "title": "Mesma fonte C (telemetry_v2.c): compilação -O0 vs -O2",
-            "side_a": {
-                "fixture_id": "telemetry_v2_o0",
-                "default_format": "text",
-                "region": "section .text, <mix_telemetry> [0..18)",
-            },
-            "side_b": {
-                "fixture_id": "telemetry_v2_o2",
-                "default_format": "json",
-                "region": "section .text, <mix_telemetry> [0..7)",
-            },
-            "length_comparable": False,
-            "predefined_objective": (
-                "Replicar a comparação -O0 vs -O2 na variante v2 (18 vs 7 instruções), "
-                "observando como o modo opcode recupera o núcleo aritmético (rol, add, xor, ret) "
-                "enquanto os modos literal e operand_types permanecem limitados pela troca MEM -> REG."
-            ),
-        },
-        {
-            "pair_id": "control_unrelated_o0",
-            "category": "unrelated_control",
-            "title": "Controle não relacionado em -O0: mix_telemetry v1 vs scale_sensor_reading",
-            "side_a": {
-                "fixture_id": "telemetry_v1_o0",
-                "default_format": "text",
-                "region": "section .text, <mix_telemetry> [0..16)",
-            },
-            "side_b": {
-                "fixture_id": "sensor_scale_control_o0",
-                "default_format": "json",
-                "region": "section .text, <scale_sensor_reading> [0..18)",
-            },
-            "length_comparable": True,
-            "predefined_objective": (
-                "Investigar falsos positivos e padrões comuns em programas sem relação funcional "
-                "compilados com -O0: quantificar a identidade local de 100% no prólogo ABI "
-                "compartilhado (5 instruções) com baixa cobertura (~31%/28%) e a inflação de "
-                "identidade nos modos operand_types e opcode devido aos spills MOV na pilha."
-            ),
-        },
-        {
-            "pair_id": "control_unrelated_o2",
-            "category": "unrelated_control",
-            "title": "Controle não relacionado em -O2: mix_telemetry v1 vs scale_sensor_reading",
-            "side_a": {
-                "fixture_id": "telemetry_v1_o2",
-                "default_format": "text",
-                "region": "section .text, <mix_telemetry> [0..5)",
-            },
-            "side_b": {
-                "fixture_id": "sensor_scale_control_o2",
-                "default_format": "json",
-                "region": "section .text, <scale_sensor_reading> [0..5)",
-            },
-            "length_comparable": True,
-            "predefined_objective": (
-                "Avaliar o controle sem relação funcional após remoção do boilerplate de pilha (-O2): "
-                "verificar que a identidade global cai para 20% (1/5, apenas ret/lea) e que o "
-                "alinhamento local reporta 100% de identidade em um único token com apenas 20% de cobertura."
-            ),
-        },
-        {
-            "pair_id": "synthetic_nop_insertion",
-            "category": "synthetic_reference",
-            "title": "Referência sintética global: inserção de NOP (proposta §3.3 / plano §4)",
-            "side_a": {
-                "fixture_id": "synthetic_prologue_base",
-                "default_format": "text",
-                "region": "recorte integral [0..6)",
-            },
-            "side_b": {
-                "fixture_id": "synthetic_prologue_nop",
-                "default_format": "json",
-                "region": "recorte integral [0..7)",
-            },
-            "length_comparable": True,
-            "predefined_objective": (
-                "Confirmar no pipeline do experimento a referência analítica da proposta: "
-                "escore global 10, 6 correspondências, 1 lacuna, identidade 6/7 (85,71%) e cobertura 100%."
-            ),
-        },
-        {
-            "pair_id": "synthetic_shared_add_low_coverage",
-            "category": "synthetic_reference",
-            "title": "Referência sintética local: [PUSH, ADD, RET] vs [NOP, ADD, MOV] (plano §4 / RF-04)",
-            "side_a": {
-                "fixture_id": "synthetic_flank_a",
-                "default_format": "text",
-                "region": "recorte integral [0..3)",
-            },
-            "side_b": {
-                "fixture_id": "synthetic_flank_b",
-                "default_format": "json",
-                "region": "recorte integral [0..3)",
-            },
-            "length_comparable": True,
-            "predefined_objective": (
-                "Demonstrar o caso canônico de alinhamento local com escore 2, identidade de 100% "
-                "em uma única instrução (ADD) e cobertura de 1/3 (33,33%) em cada lado."
-            ),
-        },
-    ]
-
-    manifest: dict[str, Any] = {
-        "schema_version": "1.0",
-        "issue": "TA-10 (#10)",
-        "protocol_reference": "ThreatAlign-Plano.md §4 (Experimentos de utilidade)",
-        "pre_registration_note": (
-            "Origens, recortes de seção/símbolo, comandos de compilação/desmontagem, "
-            "parâmetros fixos de pontuação e pares experimentais definidos antes da "
-            "medição pelo serviço backend.analysis.service.compare_sequences."
-        ),
-        "fixed_parameters": {
-            "contract_version": CONTRACT_VERSION,
-            "algorithm_version": ALGORITHM_VERSION,
-            "normalization_version": NORMALIZATION_VERSION,
-            "algorithms": list(ALGORITHMS),
-            "normalizations": list(NORMALIZATIONS),
-            "scoring": dict(FIXED_SCORING),
-        },
-        "environment_and_toolchain": {
-            "host_os": "Windows 11 Pro x86-64 (10.0.26100)",
-            "python_runtime": f"CPython {platform.python_version()} ({platform.machine()})",
-            "compilation_environment": (
-                "Docker Desktop 4.99.0 Engine 29.9.3 (linux/amd64) — "
-                "container Alpine Linux (imagem local postgres:17-alpine, ID e5d2edd28b1f)"
-            ),
-            "c_compiler": "gcc (Alpine 15.2.0) 15.2.0 (target: x86_64-alpine-linux-musl)",
-            "disassembler": "GNU objdump (GNU Binutils) 2.45.1 (-d -M intel --no-show-raw-insn)",
-            "safety_policy": (
-                "Compilação apenas para objetos relocáveis ELF64 x86-64 (-c, arquivos .o) e "
-                "desmontagem estática via objdump. Nenhum binário de amostra é vinculado ou executado."
-            ),
-            "reproduce_listings_command": (
-                'docker run --rm -v "${PWD}:/work" -w /work postgres:17-alpine sh -c '
-                '"apk add --no-cache gcc musl-dev binutils >/dev/null && '
-                "mkdir -p datasets/listings datasets/build && "
-                "FLAGS='-fno-asynchronous-unwind-tables -fno-ident -fno-stack-protector -fcf-protection=none' && "
-                "gcc -O0 $FLAGS -c datasets/src/telemetry_v1.c -o datasets/build/telemetry_v1_o0.o && "
-                "gcc -O2 $FLAGS -c datasets/src/telemetry_v1.c -o datasets/build/telemetry_v1_o2.o && "
-                "gcc -O0 $FLAGS -c datasets/src/telemetry_v2.c -o datasets/build/telemetry_v2_o0.o && "
-                "gcc -O2 $FLAGS -c datasets/src/telemetry_v2.c -o datasets/build/telemetry_v2_o2.o && "
-                "gcc -O0 $FLAGS -c datasets/src/sensor_scale_control.c -o datasets/build/sensor_scale_control_o0.o && "
-                "gcc -O2 $FLAGS -c datasets/src/sensor_scale_control.c -o datasets/build/sensor_scale_control_o2.o && "
-                "for n in telemetry_v1_o0 telemetry_v1_o2 telemetry_v2_o0 telemetry_v2_o2 sensor_scale_control_o0 sensor_scale_control_o2; do "
-                'objdump -d -M intel --no-show-raw-insn datasets/build/${n}.o > datasets/listings/${n}.objdump.txt; done && rm -rf datasets/build"'
-            ),
-            "reproduce_experiments_command": "python -m datasets.run_experiments",
-            "verify_experiments_command": "python -m datasets.run_experiments --check",
-        },
-        "fixtures": fixtures_manifest,
-        "pairs": pairs_manifest,
-    }
-
-    _write_lf_text(
-        MANIFEST_PATH,
-        json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
-    )
     return manifest
 
 
-def verify_manifest_and_fixtures(manifest: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """Valida todos os hashes, a extração a partir das listagens e a equivalência text/json."""
-    fixtures_by_id: dict[str, dict[str, Any]] = {}
+def verify_provenance_for_compiled_fixture(fx: dict[str, Any]) -> list[str]:
+    """Verifica proveniência C -> listagem objdump -> região/fatia para uma fixture compilada.
+
+    Não altera hashes registrados e falha se a fonte C ou a listagem tiverem sido modificadas.
+    """
+    fid = fx["id"]
+    origin = fx["origin"]
+    region = fx["region"]
+
+    src_path = REPO_ROOT / origin["c_source_path"]
+    listing_path = REPO_ROOT / origin["listing_path"]
+
+    verify_text_file_hashes(
+        src_path,
+        expected_lf=origin["c_source_sha256"],
+        expected_crlf=origin.get("c_source_sha256_crlf"),
+        label=f"fonte C de {fid}",
+    )
+    verify_text_file_hashes(
+        listing_path,
+        expected_lf=origin["listing_sha256"],
+        expected_crlf=origin.get("listing_sha256_crlf"),
+        label=f"listagem objdump de {fid}",
+    )
+
+    elf_sha = origin.get("elf_object_sha256", "")
+    if not isinstance(elf_sha, str) or not _HEX64_RE.match(elf_sha):
+        raise AssertionError(
+            f"elf_object_sha256 inválido em '{fid}': esperado hash SHA-256 de 64 hex minúsculos."
+        )
+
+    extracted_insns, start_addr, end_addr = extract_listing_region(
+        listing_path,
+        expected_object_path=f"datasets/build/{fid}.o",
+        expected_elf_format=origin["elf_object_format"],
+        expected_section=region["section"],
+        expected_symbol=region["symbol"],
+        expected_slice=region["instruction_slice"],
+    )
+
+    if start_addr != region["start_address"] or end_addr != region["last_instruction_address"]:
+        raise AssertionError(
+            f"Faixa de endereços extraída ({start_addr}..{end_addr}) diverge da declarada "
+            f"({region['start_address']}..{region['last_instruction_address']}) em '{fid}'."
+        )
+    if len(extracted_insns) != fx["instruction_count"]:
+        raise AssertionError(
+            f"Quantidade de instruções extraídas ({len(extracted_insns)}) diverge de "
+            f"instruction_count ({fx['instruction_count']}) em '{fid}'."
+        )
+    return extracted_insns
+
+
+def expected_pair_region_label(fx: dict[str, Any]) -> str:
+    """Retorna o descritor canônico de região esperado nos pares do manifesto."""
+    region = fx["region"]
+    if fx["category"] == "compiled_c":
+        return f"section {region['section']}, <{region['symbol']}> {region['instruction_slice']}"
+    return str(region["extraction_rule"])
+
+
+def rebuild_fixtures_from_verified_provenance(manifest: dict[str, Any]) -> None:
+    """Reconstrói datasets/fixtures/*.{txt,json} a partir de proveniência já verificada.
+
+    Preserva todos os hashes de proveniência (c_source_sha256, elf_object_sha256, listing_sha256)
+    e recusa reconstrução caso alguma fonte C ou listagem tenha sido alterada sem recompilação.
+    """
+    FIXTURES_DIR.mkdir(parents=True, exist_ok=True)
 
     for fx in manifest["fixtures"]:
         fid = fx["id"]
+        if fx["category"] == "compiled_c":
+            instructions = verify_provenance_for_compiled_fixture(fx)
+        elif fx["category"] == "synthetic":
+            raw_insns = fx["origin"].get("instructions")
+            if not isinstance(raw_insns, list) or not raw_insns:
+                raise AssertionError(
+                    f"Fixture sintética '{fid}' sem lista 'origin.instructions' no manifesto."
+                )
+            start_idx, end_idx = parse_instruction_slice(
+                fx["region"]["instruction_slice"],
+                len(raw_insns),
+                context=f"fixture sintética {fid}",
+            )
+            instructions = [str(x) for x in raw_insns[start_idx:end_idx]]
+            if len(instructions) != fx["instruction_count"]:
+                raise AssertionError(
+                    f"instruction_count divergente na fixture sintética '{fid}'."
+                )
+        else:
+            raise AssertionError(f"Categoria de fixture desconhecida: '{fx['category']}'.")
+
+        canonical_sha = compute_originals_sha256(instructions)
+        if canonical_sha != fx["canonical_originals_sha256"]:
+            raise AssertionError(
+                f"SHA-256 canônico calculado ({canonical_sha}) diverge do manifesto "
+                f"({fx['canonical_originals_sha256']}) para '{fid}'."
+            )
+
         txt_path = REPO_ROOT / fx["files"]["text"]["path"]
         json_path = REPO_ROOT / fx["files"]["json"]["path"]
 
-        if not txt_path.exists():
-            raise FileNotFoundError(f"Fixture text ausente: {txt_path}")
-        if not json_path.exists():
-            raise FileNotFoundError(f"Fixture json ausente: {json_path}")
+        _write_lf_text(txt_path, "\n".join(instructions) + "\n")
+        _write_lf_text(
+            json_path,
+            json.dumps(instructions, indent=2, ensure_ascii=False) + "\n",
+        )
 
-        actual_txt_sha = sha256_file(txt_path)
-        actual_json_sha = sha256_file(json_path)
-        if actual_txt_sha != fx["files"]["text"]["sha256"]:
+        verify_text_file_hashes(
+            txt_path,
+            expected_lf=fx["files"]["text"]["sha256"],
+            expected_crlf=fx["files"]["text"].get("sha256_crlf"),
+            label=f"fixture text de {fid}",
+        )
+        verify_text_file_hashes(
+            json_path,
+            expected_lf=fx["files"]["json"]["sha256"],
+            expected_crlf=fx["files"]["json"].get("sha256_crlf"),
+            label=f"fixture json de {fid}",
+        )
+
+
+def run_docker_listings_generation(*, update_manifest: bool) -> dict[str, str]:
+    """Executa datasets/generate_listings.sh em container Linux x86-64 e valida/atualiza hashes."""
+    manifest = load_manifest()
+    cmd = [
+        "docker",
+        "run",
+        "--rm",
+        "-v",
+        ".:/work",
+        "-w",
+        "/work",
+        "postgres:17-alpine",
+        "sh",
+        GENERATE_SCRIPT_REL,
+    ]
+    proc = subprocess.run(
+        cmd,
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"Falha ao executar '{' '.join(cmd)}' (código {proc.returncode}):\n"
+            f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+        )
+
+    object_hashes: dict[str, str] = {}
+    for line in proc.stdout.splitlines():
+        m = _DOCKER_SHA_LINE_RE.match(line.strip())
+        if m is not None:
+            object_hashes[m.group(2)] = m.group(1)
+
+    compiled_fixtures = [
+        fx for fx in manifest["fixtures"] if fx["category"] == "compiled_c"
+    ]
+    for fx in compiled_fixtures:
+        fid = fx["id"]
+        if fid not in object_hashes:
             raise AssertionError(
-                f"Hash SHA-256 divergente para {txt_path}: "
-                f"esperado {fx['files']['text']['sha256']}, obtido {actual_txt_sha}"
+                f"O script Docker não reportou o hash SHA-256 do objeto '{fid}.o'."
             )
-        if actual_json_sha != fx["files"]["json"]["sha256"]:
-            raise AssertionError(
-                f"Hash SHA-256 divergente para {json_path}: "
-                f"esperado {fx['files']['json']['sha256']}, obtido {actual_json_sha}"
+
+        origin = fx["origin"]
+        src_path = REPO_ROOT / origin["c_source_path"]
+        listing_path = REPO_ROOT / origin["listing_path"]
+        src_lf, src_crlf, _ = compute_text_hashes(src_path)
+        lst_lf, lst_crlf, _ = compute_text_hashes(listing_path)
+        obj_sha = object_hashes[fid]
+
+        if update_manifest:
+            origin["c_source_sha256"] = src_lf
+            origin["c_source_sha256_crlf"] = src_crlf
+            origin["elf_object_sha256"] = obj_sha
+            origin["listing_sha256"] = lst_lf
+            origin["listing_sha256_crlf"] = lst_crlf
+
+            # Atualiza também a fatia/contagem/endereços e fixtures a partir da listagem recém-gerada
+            insns, start_addr, end_addr = extract_listing_region(
+                listing_path,
+                expected_object_path=f"datasets/build/{fid}.o",
+                expected_elf_format=origin["elf_object_format"],
+                expected_section=fx["region"]["section"],
+                expected_symbol=fx["region"]["symbol"],
+                expected_slice=None,
             )
+            fx["region"]["start_address"] = start_addr
+            fx["region"]["last_instruction_address"] = end_addr
+            fx["region"]["instruction_slice"] = f"[0..{len(insns)})"
+            fx["instruction_count"] = len(insns)
+            fx["canonical_originals_sha256"] = compute_originals_sha256(insns)
+
+            txt_path = REPO_ROOT / fx["files"]["text"]["path"]
+            json_path = REPO_ROOT / fx["files"]["json"]["path"]
+            _write_lf_text(txt_path, "\n".join(insns) + "\n")
+            _write_lf_text(
+                json_path,
+                json.dumps(insns, indent=2, ensure_ascii=False) + "\n",
+            )
+            txt_lf, txt_crlf, _ = compute_text_hashes(txt_path)
+            js_lf, js_crlf, _ = compute_text_hashes(json_path)
+            fx["files"]["text"]["sha256"] = txt_lf
+            fx["files"]["text"]["sha256_crlf"] = txt_crlf
+            fx["files"]["json"]["sha256"] = js_lf
+            fx["files"]["json"]["sha256_crlf"] = js_crlf
+        else:
+            if src_lf != origin["c_source_sha256"]:
+                raise AssertionError(
+                    f"c_source_sha256 divergente em '{fid}': manifesto={origin['c_source_sha256']}, atual={src_lf}"
+                )
+            if obj_sha != origin["elf_object_sha256"]:
+                raise AssertionError(
+                    f"elf_object_sha256 divergente após recompilação Docker em '{fid}': "
+                    f"manifesto={origin['elf_object_sha256']}, compilado={obj_sha}"
+                )
+            if lst_lf != origin["listing_sha256"]:
+                raise AssertionError(
+                    f"listing_sha256 divergente após desmontagem Docker em '{fid}': "
+                    f"manifesto={origin['listing_sha256']}, desmontado={lst_lf}"
+                )
+
+    if update_manifest:
+        _write_lf_text(
+            MANIFEST_PATH,
+            json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
+        )
+
+    return object_hashes
+
+
+def verify_manifest_and_fixtures(manifest: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Valida todos os hashes, proveniência, regiões/fatias, pares e equivalência text/json."""
+    fixtures_by_id: dict[str, dict[str, Any]] = {}
+
+    if not manifest.get("fixtures"):
+        raise AssertionError("O manifesto não contém fixtures declaradas.")
+    if not manifest.get("pairs"):
+        raise AssertionError("O manifesto não contém pares experimentais declarados.")
+
+    for fx in manifest["fixtures"]:
+        fid = fx["id"]
+        if fid in fixtures_by_id:
+            raise AssertionError(f"ID de fixture duplicado no manifesto: '{fid}'.")
+
+        txt_path = REPO_ROOT / fx["files"]["text"]["path"]
+        json_path = REPO_ROOT / fx["files"]["json"]["path"]
+
+        verify_text_file_hashes(
+            txt_path,
+            expected_lf=fx["files"]["text"]["sha256"],
+            expected_crlf=fx["files"]["text"].get("sha256_crlf"),
+            label=f"fixture text de {fid}",
+        )
+        verify_text_file_hashes(
+            json_path,
+            expected_lf=fx["files"]["json"]["sha256"],
+            expected_crlf=fx["files"]["json"].get("sha256_crlf"),
+            label=f"fixture json de {fid}",
+        )
 
         txt_content = txt_path.read_text(encoding="utf-8")
         json_content = json.loads(json_path.read_text(encoding="utf-8"))
 
         if fx["category"] == "compiled_c":
-            origin = fx["origin"]
-            src_path = REPO_ROOT / origin["c_source_path"]
-            listing_path = REPO_ROOT / origin["listing_path"]
-            if sha256_file(src_path) != origin["c_source_sha256"]:
-                raise AssertionError(f"Hash SHA-256 divergente para fonte C {src_path}")
-            if sha256_file(listing_path) != origin["listing_sha256"]:
-                raise AssertionError(
-                    f"Hash SHA-256 divergente para listagem {listing_path}"
-                )
-            extracted_insns, start_addr, end_addr = extract_listing_region(
-                listing_path, fx["region"]["symbol"]
-            )
+            extracted_insns = verify_provenance_for_compiled_fixture(fx)
             if extracted_insns != json_content:
                 raise AssertionError(
-                    f"As instruções da fixture '{fid}' divergem da extração direta de {listing_path}."
+                    f"As instruções da fixture '{fid}' divergem da extração direta de "
+                    f"{fx['origin']['listing_path']}."
                 )
-            if start_addr != fx["region"]["start_address"] or end_addr != fx["region"]["last_instruction_address"]:
+        elif fx["category"] == "synthetic":
+            raw_insns = fx["origin"].get("instructions")
+            if not isinstance(raw_insns, list) or not raw_insns:
                 raise AssertionError(
-                    f"Faixa de endereços divergente na fixture '{fid}'."
+                    f"Fixture sintética '{fid}' deve declarar 'origin.instructions' no manifesto."
                 )
+            start_idx, end_idx = parse_instruction_slice(
+                fx["region"]["instruction_slice"],
+                len(raw_insns),
+                context=f"fixture sintética {fid}",
+            )
+            sliced_synthetic = [str(x) for x in raw_insns[start_idx:end_idx]]
+            if sliced_synthetic != json_content:
+                raise AssertionError(
+                    f"O conteúdo da fixture sintética '{fid}' diverge da fatia declarada no manifesto."
+                )
+        else:
+            raise AssertionError(f"Categoria de fixture inválida: '{fx['category']}'.")
 
         seq_text = import_sequence(side="a", fmt="text", content=txt_content)
         seq_json = import_sequence(side="b", fmt="json", content=json_content)
 
         if seq_text.length != fx["instruction_count"] or seq_json.length != fx["instruction_count"]:
             raise AssertionError(f"Comprimento divergente na fixture '{fid}'.")
-        if seq_text.sha256 != fx["canonical_originals_sha256"] or seq_json.sha256 != fx["canonical_originals_sha256"]:
+        if (
+            seq_text.sha256 != fx["canonical_originals_sha256"]
+            or seq_json.sha256 != fx["canonical_originals_sha256"]
+        ):
             raise AssertionError(f"SHA-256 canônico divergente na fixture '{fid}'.")
 
         for mode in NORMALIZATIONS:
@@ -697,6 +548,32 @@ def verify_manifest_and_fixtures(manifest: dict[str, Any]) -> dict[str, dict[str
             "text_content": txt_content,
             "json_content": json_content,
         }
+
+    # Valida metadados e regiões declaradas em todos os pares do manifesto
+    seen_pairs: set[str] = set()
+    for pair in manifest["pairs"]:
+        pid = pair["pair_id"]
+        if pid in seen_pairs:
+            raise AssertionError(f"pair_id duplicado no manifesto: '{pid}'.")
+        seen_pairs.add(pid)
+
+        for side_key in ("side_a", "side_b"):
+            side = pair[side_key]
+            fid = side["fixture_id"]
+            if fid not in fixtures_by_id:
+                raise AssertionError(
+                    f"Par '{pid}' referencia fixture inexistente '{fid}' em '{side_key}'."
+                )
+            if side["default_format"] not in ("text", "json"):
+                raise AssertionError(
+                    f"Formato inválido '{side['default_format']}' em {pid}.{side_key}."
+                )
+            expected_reg = expected_pair_region_label(fixtures_by_id[fid]["meta"])
+            if side.get("region") != expected_reg:
+                raise AssertionError(
+                    f"Região declarada em {pid}.{side_key} ('{side.get('region')}') "
+                    f"incompatível com a região da fixture '{fid}' ('{expected_reg}')."
+                )
 
     return fixtures_by_id
 
@@ -780,7 +657,6 @@ def execute_protocol(
                             f"Divergência entre formatos text/json em {pair_id} ({algorithm}, {normalization})."
                         )
 
-                # Armazena uma cópia determinística sem elapsed_ms volátil no bloco determinístico
                 det_response = _strip_volatile_fields(response)
 
                 runs.append(
@@ -871,8 +747,6 @@ def serialize_csv(rows: list[dict[str, Any]]) -> str:
     if not rows:
         return ""
     fieldnames = list(rows[0].keys())
-    from io import StringIO
-
     buf = StringIO()
     writer = csv.DictWriter(buf, fieldnames=fieldnames, lineterminator="\n")
     writer.writeheader()
@@ -908,19 +782,55 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--rebuild-fixtures",
         action="store_true",
-        help="Reconstrói datasets/fixtures/*.{txt,json} e datasets/manifest.json a partir das listagens.",
+        help=(
+            "Reconstrói datasets/fixtures/*.{txt,json} a partir das listagens versionadas, "
+            "preservando hashes de proveniência e recusando fontes C ou listagens alteradas."
+        ),
     )
     parser.add_argument(
         "--check",
         action="store_true",
-        help="Apenas verifica hashes, extração das listagens e reprodução exata dos resultados brutos.",
+        help=(
+            "Verificação offline (sem Docker): exige manifesto existente, valida hashes LF/CRLF "
+            "das fontes C, listagens e fixtures, cabeçalhos ELF64, seções/símbolos/fatias e "
+            "reprodução exata dos resultados brutos."
+        ),
+    )
+    parser.add_argument(
+        "--verify-docker",
+        action="store_true",
+        help=(
+            "Recompila as fontes C em container Linux x86-64 via datasets/generate_listings.sh "
+            "e verifica elf_object_sha256 (.o) e listing_sha256 contra o manifesto."
+        ),
+    )
+    parser.add_argument(
+        "--compile-in-docker",
+        action="store_true",
+        help=(
+            "Recompila as fontes C e regera listagens objdump via Docker (datasets/generate_listings.sh), "
+            "atualizando proveniência (c_source_sha256, elf_object_sha256, listing_sha256) e fixtures."
+        ),
     )
     args = parser.parse_args(argv)
 
-    if args.rebuild_fixtures or not MANIFEST_PATH.exists():
-        manifest = build_fixtures_and_manifest()
-    else:
-        manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    if args.compile_in_docker:
+        obj_hashes = run_docker_listings_generation(update_manifest=True)
+        print(
+            f"[OK] Compilação e desmontagem via Docker concluídas ({len(obj_hashes)} objetos ELF64 .o)."
+        )
+
+    if args.verify_docker:
+        obj_hashes = run_docker_listings_generation(update_manifest=False)
+        print(
+            f"[OK] Hashes elf_object_sha256 (.o) e listagens objdump verificados via Docker "
+            f"({len(obj_hashes)} objetos ELF64 .o)."
+        )
+
+    manifest = load_manifest()
+
+    if args.rebuild_fixtures:
+        rebuild_fixtures_from_verified_provenance(manifest)
 
     fixtures_by_id = verify_manifest_and_fixtures(manifest)
     raw_bundle, csv_rows = execute_protocol(manifest, fixtures_by_id)
@@ -928,7 +838,7 @@ def main(argv: list[str] | None = None) -> int:
     expected_raw_json = json.dumps(raw_bundle, indent=2, ensure_ascii=False) + "\n"
     expected_csv_text = serialize_csv(csv_rows)
 
-    if args.check:
+    if args.check or args.verify_docker:
         if not RAW_RESULTS_PATH.exists():
             raise FileNotFoundError(f"Resultado bruto ausente: {RAW_RESULTS_PATH}")
         if not SUMMARY_CSV_PATH.exists():
@@ -947,9 +857,15 @@ def main(argv: list[str] | None = None) -> int:
             )
 
         print_summary_table(csv_rows)
+        mode_label = (
+            "offline + recompilação Docker (--verify-docker)"
+            if args.verify_docker
+            else "offline (--check)"
+        )
         print(
-            f"\n[OK] Verificação concluída: {len(fixtures_by_id)} fixtures (text + json), "
-            f"{len(manifest['pairs'])} pares e {len(csv_rows)} execuções reproduzidos sem divergências."
+            f"\n[OK] Verificação {mode_label} concluída: {len(fixtures_by_id)} fixtures "
+            f"(text + json), cabeçalhos ELF64/seções/fatias, {len(manifest['pairs'])} pares e "
+            f"{len(csv_rows)} execuções reproduzidos sem divergências."
         )
         return 0
 

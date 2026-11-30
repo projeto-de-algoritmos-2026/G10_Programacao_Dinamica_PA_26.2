@@ -1,0 +1,58 @@
+# Benchmark de alinhamento da TA-08
+
+A [rodada de referência](ta08/metadata.json) mede Needleman–Wunsch e Smith–Waterman na máquina definida na [arquitetura](../docs/arquitetura.md#orçamento-de-referência) e verifica o [teto do serviço](../docs/contratos.md#limites-e-erros).
+
+## Reproduzir
+
+Na raiz do repositório, com Git e CPython 3.12.10, execute:
+
+```sh
+python -m benchmarks.run_alignment --output benchmarks/reproducao --warmups 1 --repeats 5
+```
+
+O benchmark usa a biblioteca padrão e roda em Windows e Linux. Use `--conditions` para registrar as condições da coleta. O programa grava o commit, o estado da worktree, o comando, o ambiente, a pontuação por cenário, a semente e as dimensões em `metadata.json`. Cada caso sintético pseudoaleatório reinicia o gerador com a semente `202608` e sorteia os tokens de A, depois os de B, a partir do mesmo alfabeto de oito mnemônicos. O caso `demo_nop` usa os tokens normalizados já versionados no exemplo da inserção de NOP da TA-01, o maior exemplo textual entregue para a demonstração. O caso `identical_high_scores` usa somente NOP e escores extremos do contrato para exercitar valores de matriz com magnitudes maiores.
+
+- `samples.csv` contém cada aquecimento, cada tempo medido e uma rodada independente de memória para cada cenário e algoritmo. `summary.csv` agrega mediana, mínimo e máximo dos tempos após o aquecimento.
+- A temporização usa `perf_counter_ns` em um processo dedicado por cenário e algoritmo. Cada intervalo cobre a chamada do núcleo com matriz e traceback. Imports, obtenção dos tokens, aquecimento e coleta de memória ficam fora dos tempos resumidos.
+- A rodada de memória executa uma única chamada em um novo processo por cenário e algoritmo. A leitura anterior à chamada registra o pico acumulado após os imports e a preparação dos tokens. A leitura posterior é o pico absoluto do processo, que inclui o interpretador, os tokens e as páginas residentes usadas pelo núcleo. Em Windows, o contador é `PeakWorkingSetSize` em bytes. Em Linux, é `ru_maxrss` de `RUSAGE_SELF`, convertido de KiB para bytes. [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters) · [Manual do Linux](https://man7.org/linux/man-pages/man2/getrusage.2.html)
+- `boundaries.csv` registra os resultados do serviço textual com as cotas padrão. O Pytest cobre também a rota HTTP e verifica que a recusa ocorre antes da normalização e da chamada ao núcleo.
+
+## Rodada de referência
+
+A coleta de 30/11/2026 usou o commit `4a5215af998d9628c7858a810f0ba9496b592229` em uma worktree limpa, Windows 11 Pro x86-64 (build 26300), Ryzen 5 3550H (4 núcleos, 8 CPUs lógicas), 21,9 GiB de RAM visível e CPython 3.12.10 x86-64. O host estava no plano de energia Alto desempenho, com Docker Desktop ativo. As amostras externas de CPU global de dois segundos indicaram 100,0% antes da rodada e 99,7% ao fim. A coleta representa os tempos observados sob essa carga, sem afinidade de CPU definida. [Metadados e comando](ta08/metadata.json)
+
+Cada tempo abaixo é a mediana de cinco repetições, com mínimo e máximo entre colchetes. O pico residente é absoluto e medido em processo separado. [Amostras brutas](ta08/samples.csv) · [Resumo tabular](ta08/summary.csv)
+
+| Cenário | Tokens A × B | Células | Global em ms | Global em MiB | Local em ms | Local em MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Inserção de NOP | 6 × 7 | 56 | 0,040 [0,039–0,047] | 20,78 | 0,062 [0,059–0,121] | 20,67 |
+| Quadrado pequeno | 64 × 64 | 4.225 | 2,249 [2,235–2,676] | 20,89 | 1,947 [1,878–2,226] | 20,63 |
+| Quadrado médio | 256 × 256 | 66.049 | 33,400 [30,869–51,684] | 23,43 | 33,533 [31,749–35,323] | 21,32 |
+| Quadrado no teto | 499 × 499 | 250.000 | 164,369 [154,668–220,176] | 30,66 | 145,052 [134,016–173,218] | 22,88 |
+| Assimétrico pequeno | 16 × 256 | 4.369 | 2,643 [2,590–7,377] | 20,98 | 1,861 [1,835–2,219] | 20,81 |
+| Assimétrico médio | 64 × 1.000 | 65.065 | 41,599 [35,947–45,590] | 23,64 | 38,406 [37,003–42,713] | 21,39 |
+| Uma célula abaixo do teto | 498 × 500 | 249.999 | 139,301 [134,669–154,722] | 30,52 | 140,515 [134,535–160,186] | 22,92 |
+| Mais linhas no teto | 1.999 × 124 | 250.000 | 131,072 [127,967–133,900] | 30,91 | 119,380 [116,919–121,940] | 23,02 |
+| Mais colunas no teto | 124 × 1.999 | 250.000 | 154,796 [140,950–173,047] | 30,72 | 152,024 [120,737–158,276] | 22,70 |
+| A vazio | 0 × 2.000 | 2.001 | 3,443 [3,288–4,158] | 21,22 | 0,007 [0,007–0,012] | 20,77 |
+| B vazio | 2.000 × 0 | 2.001 | 5,781 [5,389–8,462] | 21,31 | 1,775 [1,476–2,124] | 21,02 |
+| Ambos vazios | 0 × 0 | 1 | 0,009 [0,008–0,015] | 20,77 | 0,007 [0,006–0,015] | 20,64 |
+| Idêntico com escores altos | 499 × 499 | 250.000 | 137,830 [130,741–138,972] | 30,54 | 157,560 [153,497–164,241] | 30,52 |
+
+O maior valor de mediana foi 164,369 ms no global e 157,560 ms no local. Os maiores picos foram 30,91 MiB no global e 30,52 MiB no local. Os casos medidos atenderam às metas de 2 s e 128 MiB, o que sustenta manter o teto atual de 250.000 células. A medição se limita ao núcleo textual e aos perfis sintéticos registrados. No serviço, ambos os algoritmos aceitaram 249.999 células e as três geometrias de 250.000 células. Os quatro casos acima do teto foram recusados com `cell_limit_exceeded`, incluindo 250.002 células. [Verificações de fronteira](ta08/boundaries.csv)
+
+## Testes
+
+Em um ambiente virtual com CPython 3.12.10, instale as mesmas dependências fixadas usadas pelo workflow e execute:
+
+```sh
+python -m pip install -r .github/requirements-test.txt
+python -m pip check
+python -m pytest --junitxml=junit.xml
+```
+
+O workflow [Pytest](../.github/workflows/pytest.yml) publica o XML em um artefato identificado pelo SHA testado e pela tentativa da execução. Para revisar as evidências da TA-08, execute:
+
+```sh
+python -m pytest backend/tests/test_needleman_wunsch.py backend/tests/test_smith_waterman.py backend/tests/test_api.py
+```

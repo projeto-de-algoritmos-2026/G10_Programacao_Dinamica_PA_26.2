@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import json
 import math
@@ -10,6 +11,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.types import Message, Scope
 
 from backend.analysis import ComparisonLimits
 from backend.analysis import service as service_module
@@ -166,22 +168,59 @@ def test_configured_cell_limit_takes_precedence() -> None:
     assert error.json()["error"]["details"] == {"requested": 20, "limit": 16, "n": 4, "m": 3}
 
 
-@pytest.mark.parametrize("chunked", [False, True], ids=["content-length", "stream"])
-def test_default_body_limit_is_inclusive(client: TestClient, chunked: bool) -> None:
+def test_default_body_limit_is_inclusive(client: TestClient) -> None:
     body = json.dumps(_opcode_request([], [])).encode("utf-8").ljust(262_144)
     headers = {"Content-Type": "application/json"}
-    content = iter((body[:131_072], body[131_072:])) if chunked else body
-    ok = client.post("/align", content=content, headers=headers)
-    assert ("content-length" in ok.request.headers) == (not chunked)
+    ok = client.post("/align", content=body, headers=headers)
     assert ok.status_code == 200
 
     # Um byte torna o JSON inválido e excede a cota. O primeiro erro deve ser 413.
-    oversized = iter((body, b"x")) if chunked else body + b"x"
-    error = client.post("/align", content=oversized, headers=headers)
-    assert ("content-length" in error.request.headers) == (not chunked)
+    error = client.post("/align", content=body + b"x", headers=headers)
+    assert error.request.headers["content-length"] == "262145"
     assert error.status_code == 413
     assert error.json()["error"]["code"] == "body_limit_exceeded"
     assert error.json()["error"]["details"] == {"limit": 262_144}
+
+
+def test_default_body_limit_counts_multiple_asgi_messages() -> None:
+    app = create_app()
+    body = json.dumps(_opcode_request([], [])).encode("utf-8").ljust(262_144)
+    first, second = body[:131_072], body[131_072:]
+
+    async def post(final_chunk: bytes) -> list[Message]:
+        scope: Scope = {
+            "type": "http",
+            "http_version": "1.1",
+            "scheme": "http",
+            "method": "POST",
+            "path": "/align",
+            "query_string": b"",
+            "headers": [(b"content-type", b"application/json")],
+        }
+        messages = iter((
+            {"type": "http.request", "body": first, "more_body": True},
+            {"type": "http.request", "body": final_chunk, "more_body": False},
+        ))
+        response: list[Message] = []
+
+        async def receive() -> Message:
+            return next(messages)
+
+        async def send(message: Message) -> None:
+            response.append(message)
+
+        await app(scope, receive, send)
+        return response
+
+    ok = asyncio.run(post(second))
+    assert ok[0]["status"] == 200
+
+    # Cada mensagem cabe na cota, mas a soma excede o teto por um byte.
+    error = asyncio.run(post(second + b"x"))
+    assert error[0]["status"] == 413
+    payload = json.loads(error[1]["body"])["error"]
+    assert payload["code"] == "body_limit_exceeded"
+    assert payload["details"] == {"limit": 262_144}
 
 
 def test_default_instruction_count_limit_is_inclusive(client: TestClient) -> None:

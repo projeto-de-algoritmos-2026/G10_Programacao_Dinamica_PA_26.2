@@ -1,10 +1,11 @@
 """Pico residente acumulado do processo atual em bytes."""
 
 import sys
+from pathlib import Path
 
 METHODS = {
     "win32": "GetProcessMemoryInfo / PeakWorkingSetSize (bytes)",
-    "linux": "getrusage(RUSAGE_SELF).ru_maxrss (KiB convertidos em bytes)",
+    "linux": "/proc/self/status: VmHWM (KiB convertidos em bytes)",
 }
 
 
@@ -48,7 +49,10 @@ def peak_rss_bytes() -> int:
     if sys.platform == "win32":
         return _peak_working_set()
     if sys.platform == "linux":
-        import resource
-
-        return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
+        # VmHWM acompanha o espaço de memória criado pelo exec do worker.
+        with Path("/proc/self/status").open("rb") as status:
+            for line in status:
+                if line.startswith(b"VmHWM:"):
+                    return int(line.split()[1]) * 1024
+        raise RuntimeError("VmHWM ausente em /proc/self/status.")
     raise RuntimeError("O benchmark de memória requer Windows ou Linux.")

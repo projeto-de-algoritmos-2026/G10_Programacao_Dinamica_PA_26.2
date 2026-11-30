@@ -192,5 +192,23 @@
     }
   ],
   "started_at_utc": "2026-11-30T19:53:52.006524+00:00",
-  "finished_at_utc": "2026-11-30T19:54:27.386771+00:00"
+  "finished_at_utc": "2026-11-30T19:54:27.386771+00:00",
+  "external_cpu_samples": {
+    "source": "Saída do terminal da coleta de referência",
+    "scope": "Utilização global de CPU do host",
+    "method": "psutil.cpu_percent(interval=2)",
+    "window_seconds": 2,
+    "observations": [
+      {
+        "relative_to_benchmark": "before",
+        "percent": 100.0,
+        "timestamp_utc": null
+      },
+      {
+        "relative_to_benchmark": "after",
+        "percent": 99.7,
+        "timestamp_utc": null
+      }
+    ]
+  }
 }

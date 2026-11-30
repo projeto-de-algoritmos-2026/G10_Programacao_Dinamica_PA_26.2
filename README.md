@@ -4,7 +4,7 @@ Projeto de Algoritmos, UnB, 2026/2 — Grupo 10. O ThreatAlign propõe uma ferra
 
 ## Programação dinâmica
 
-O núcleo será implementado em Python com matriz completa e traceback. **Needleman–Wunsch** alinha os recortes de ponta a ponta. **Smith–Waterman** encontra o trecho com melhor escore local. O MVP vai aceitar texto e JSON, com comparação literal, por opcode e tipos de operandos ou por opcode apenas. A interface apresentará a identidade junto da cobertura de cada recorte.
+O núcleo usa Python com matriz completa e traceback. **Needleman–Wunsch** alinha os recortes de ponta a ponta. **Smith–Waterman** encontra o trecho com melhor escore local. A interface aceita texto e JSON e compara instruções em modo literal, por opcode e tipos de operandos ou apenas por opcode. O resultado mostra a identidade junto da cobertura de cada recorte.
 
 No exemplo abaixo, a inserção de `NOP` produz seis correspondências e uma lacuna. Com os parâmetros `+2` por correspondência, `−1` por substituição e `−2` por lacuna, o resultado global esperado é escore **10**, identidade **6/7** e cobertura **100%** em ambos os lados. [Exemplos do contrato](backend/tests/fixtures/ta01-align.json)
 
@@ -13,9 +13,19 @@ A: PUSH MOV MOV ADD  —  POP RET
 B: PUSH MOV MOV ADD NOP POP RET
 ```
 
-## Estado do projeto
+## Executar localmente
 
-A TA-01 documentou os requisitos, a arquitetura e o contrato da API. A implementação dos algoritmos, dos adaptadores e da interface está planejada até a TA-11. A extração de regiões de ELF x86-64 benignos depende de uma prova de conceito e de um ambiente em que seja possível validar as cotas e o isolamento. A aplicação é projetada para ler as amostras como dados e interpretar o resultado no nível das instruções comparadas.
+Com Python 3.12, execute na raiz do repositório. No PowerShell, use os comandos abaixo.
+
+```powershell
+python -m venv .venv
+& .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+& .\.venv\Scripts\python.exe -m backend.api.main
+```
+
+No Linux ou macOS, use `.venv/bin/python` para executar os mesmos módulos. A interface fica em `http://127.0.0.1:8000/`. Selecione **Global · Inserção NOP** e clique em **Comparar recortes** para reproduzir o exemplo. O [roteiro de demonstração](docs/demonstracao.md) mostra também os exemplos locais e a recuperação após erro.
+
+Para rodar a suíte e gerar o relatório JUnit, execute `python -m pytest --junitxml=junit.xml` com o Python do ambiente virtual.
 
 ## Documentação
 

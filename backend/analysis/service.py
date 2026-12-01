@@ -140,7 +140,7 @@ def _serialize_input_side(
     seq: CanonicalSequence,
     normalized: tuple[NormalizedInstruction, ...],
 ) -> dict[str, Any]:
-    return {
+    side_dict: dict[str, Any] = {
         "format": seq.format,
         "dialect": seq.dialect,
         "sha256": seq.sha256,
@@ -150,12 +150,19 @@ def _serialize_input_side(
                 "index": inst.index,
                 "original": inst.original,
                 "token": inst.token,
-                "source_position": dict(inst.source_position),
+                "source_position": (
+                    dict(inst.source_position)
+                    if inst.source_position is not None
+                    else None
+                ),
                 "address": inst.address,
             }
             for inst in normalized
         ],
     }
+    if seq.provenance is not None:
+        side_dict["provenance"] = dict(seq.provenance)
+    return side_dict
 
 
 def _compute_metrics(result: AlignmentResult, n: int, m: int) -> dict[str, Any]:
@@ -192,76 +199,30 @@ def _compute_metrics(result: AlignmentResult, n: int, m: int) -> dict[str, Any]:
     }
 
 
-def compare_sequences(
-    payload: Any,
+def compare_canonical_sequences(
+    seq_a: CanonicalSequence,
+    seq_b: CanonicalSequence,
     *,
+    algorithm: str,
+    normalization: str,
+    scoring: ScoringConfig = DEFAULT_SCORING,
     limits: ComparisonLimits | None = None,
 ) -> dict[str, Any]:
-    """Executa o fluxo completo de comparação seguindo o contrato TA-01."""
+    """Executa orçamento, normalização, núcleo e métricas sobre duas sequências canônicas."""
     cfg_limits = DEFAULT_LIMITS if limits is None else limits
 
-    if not isinstance(payload, dict):
-        raise ThreatAlignError(
-            code="invalid_request",
-            message="O corpo da requisição deve ser um objeto JSON.",
-            field=None,
-        )
-
-    for key in payload:
-        if key not in _ALLOWED_TOP_KEYS:
-            raise ThreatAlignError(
-                code="invalid_request",
-                message=f"Campo desconhecido na requisição: '{key}'.",
-                field=key,
-            )
-
-    for required in _REQUIRED_TOP_KEYS:
-        if required not in payload:
-            raise ThreatAlignError(
-                code="invalid_request",
-                message=f"Campo obrigatório ausente: '{required}'.",
-                field=required,
-            )
-
-    fmt_a, content_a = _validate_side("a", payload["a"])
-    fmt_b, content_b = _validate_side("b", payload["b"])
-
-    algorithm = payload["algorithm"]
     if not isinstance(algorithm, str) or algorithm not in _ALLOWED_ALGORITHMS:
         raise ThreatAlignError(
             code="invalid_request",
             message="O algoritmo deve ser 'needleman_wunsch' ou 'smith_waterman'.",
             field="algorithm",
         )
-
-    normalization = payload["normalization"]
     if not isinstance(normalization, str) or normalization not in _ALLOWED_NORMALIZATIONS:
         raise ThreatAlignError(
             code="invalid_request",
             message="A normalização deve ser 'literal', 'operand_types' ou 'opcode'.",
             field="normalization",
         )
-
-    scoring = (
-        _validate_scoring(payload["scoring"])
-        if "scoring" in payload
-        else DEFAULT_SCORING
-    )
-
-    seq_a = import_sequence(
-        side="a",
-        fmt=fmt_a,  # type: ignore[arg-type]
-        content=content_a,
-        max_instructions=cfg_limits.max_instructions,
-        max_instruction_bytes=cfg_limits.max_instruction_bytes,
-    )
-    seq_b = import_sequence(
-        side="b",
-        fmt=fmt_b,  # type: ignore[arg-type]
-        content=content_b,
-        max_instructions=cfg_limits.max_instructions,
-        max_instruction_bytes=cfg_limits.max_instruction_bytes,
-    )
 
     # Verificação do teto de células ANTES da normalização e alocação da matriz.
     n = seq_a.length
@@ -342,3 +303,84 @@ def compare_sequences(
             "elapsed_ms": elapsed_ms,
         },
     }
+
+
+def compare_sequences(
+    payload: Any,
+    *,
+    limits: ComparisonLimits | None = None,
+) -> dict[str, Any]:
+    """Executa o fluxo completo de comparação seguindo o contrato TA-01."""
+    cfg_limits = DEFAULT_LIMITS if limits is None else limits
+
+    if not isinstance(payload, dict):
+        raise ThreatAlignError(
+            code="invalid_request",
+            message="O corpo da requisição deve ser um objeto JSON.",
+            field=None,
+        )
+
+    for key in payload:
+        if key not in _ALLOWED_TOP_KEYS:
+            raise ThreatAlignError(
+                code="invalid_request",
+                message=f"Campo desconhecido na requisição: '{key}'.",
+                field=key,
+            )
+
+    for required in _REQUIRED_TOP_KEYS:
+        if required not in payload:
+            raise ThreatAlignError(
+                code="invalid_request",
+                message=f"Campo obrigatório ausente: '{required}'.",
+                field=required,
+            )
+
+    fmt_a, content_a = _validate_side("a", payload["a"])
+    fmt_b, content_b = _validate_side("b", payload["b"])
+
+    algorithm = payload["algorithm"]
+    if not isinstance(algorithm, str) or algorithm not in _ALLOWED_ALGORITHMS:
+        raise ThreatAlignError(
+            code="invalid_request",
+            message="O algoritmo deve ser 'needleman_wunsch' ou 'smith_waterman'.",
+            field="algorithm",
+        )
+
+    normalization = payload["normalization"]
+    if not isinstance(normalization, str) or normalization not in _ALLOWED_NORMALIZATIONS:
+        raise ThreatAlignError(
+            code="invalid_request",
+            message="A normalização deve ser 'literal', 'operand_types' ou 'opcode'.",
+            field="normalization",
+        )
+
+    scoring = (
+        _validate_scoring(payload["scoring"])
+        if "scoring" in payload
+        else DEFAULT_SCORING
+    )
+
+    seq_a = import_sequence(
+        side="a",
+        fmt=fmt_a,  # type: ignore[arg-type]
+        content=content_a,
+        max_instructions=cfg_limits.max_instructions,
+        max_instruction_bytes=cfg_limits.max_instruction_bytes,
+    )
+    seq_b = import_sequence(
+        side="b",
+        fmt=fmt_b,  # type: ignore[arg-type]
+        content=content_b,
+        max_instructions=cfg_limits.max_instructions,
+        max_instruction_bytes=cfg_limits.max_instruction_bytes,
+    )
+
+    return compare_canonical_sequences(
+        seq_a,
+        seq_b,
+        algorithm=algorithm,
+        normalization=normalization,
+        scoring=scoring,
+        limits=cfg_limits,
+    )

@@ -78,22 +78,17 @@ python -m datasets.run_experiments --check
 python -m datasets.run_experiments --rebuild-fixtures
 ```
 
-### 3.2 Revalidar objetos `.o` e regerar listagens `objdump` via Docker Linux x86-64
+### 3.2 Revalidar objetos `.o` e listagens `objdump` via Docker Linux x86-64
 
-O comando abaixo invoca explicitamente o script [`datasets/generate_listings.sh`](generate_listings.sh) dentro do container Linux e funciona sem alterações tanto em **PowerShell** quanto em **shells POSIX (`sh`/`bash`)**:
+Com Docker disponível, rode o mesmo comando no PowerShell ou em um shell POSIX.
 
 ```sh
-# Executa gcc -c e objdump dentro do container Linux e imprime o SHA-256 de cada objeto .o
-docker run --rm -v .:/work -w /work postgres:17-alpine sh datasets/generate_listings.sh
-
-# Ou via runner Python: recompila no container e verifica elf_object_sha256 (.o) e listing_sha256 contra o manifesto
 python -m datasets.run_experiments --verify-docker
-
-# Caso as fontes C sejam intencionalmente editadas: recompila no container e atualiza proveniência + fixtures
-python -m datasets.run_experiments --compile-in-docker
 ```
 
-> **Diferença entre `--check` e `--verify-docker`:** `--check` opera 100% offline sem Docker — valida que o manifesto existe, que as fontes C (`c_source_sha256`), listagens (`listing_sha256`) e fixtures (`.txt`/`.json`) batem com o manifesto, que cada listagem contém o cabeçalho `file format elf64-x86-64`, a seção `.text`, o símbolo e a fatia `[início..fim)` declarados, que `elf_object_sha256` tem formato SHA-256 válido e que as 48 chamadas a `compare_sequences` reproduzem `datasets/results/`. Já `--verify-docker` recompila as fontes C no container Linux para revalidar `elf_object_sha256` diretamente sobre os bytes dos objetos `.o` transitórios.
+`--check` confere os hashes das fontes, listagens e fixtures, os metadados dos recortes e as 48 comparações sem precisar de Docker. `--verify-docker` faz essas verificações e executa o [script de compilação](generate_listings.sh) em uma cópia temporária. A recompilação confere também os comandos, as versões das ferramentas, os hashes dos objetos e as listagens geradas. Os dois comandos são de verificação e deixam o checkout intacto.
+
+Uma mudança de fonte requer uma nova versão do corpus, com atualização conjunta das origens, recortes, pares, hashes, fixtures e resultados.
 
 ---
 
@@ -232,7 +227,7 @@ O compilador emite exatamente o mesmo prólogo de 5 instruções nos índices `[
 - **Agravamento nos modos `operand_types` e `opcode`:** em código `-O0`, quase toda operação aritmética é precedida e sucedida por *spills* `MOV REG, MEM` e `MOV MEM, REG` na pilha (`[rbp-0x4]`, `[rbp-0x8]`, `[rbp-0xc]`). Quando a normalização descarta deslocamentos e registradores (`operand_types`) ou todos os operandos (`opcode`), esses `MOV`s coincidem entre si. Como consequência:
   - No **alinhamento local (`smith_waterman`, `opcode`)**, o trecho alinhado salta para `A[0,10)` e `B[0,9)` (`coverage_a = 62,50%`, `coverage_b = 50,00%`) com **identidade de `90,00%` (`9/10` colunas)** e escore `16` — alinhando `SUB` de uma constante de hash (`sub eax,0x61c88647`) contra a subtração de offset de sensor (`sub eax,DWORD PTR [rbp-0x1c]`) apenas porque ambos têm mnemônico `SUB` cercado por `MOV`s!
   - No **alinhamento global (`needleman_wunsch`)**, a identidade entre duas funções sem relação sobe de **`47,37%` (`literal`) para `55,56%` (`operand_types`) e `61,11%` (`opcode`)**.
-- **Contraprova em `-O2` (`control_unrelated_o2`):** ao compilar as mesmas duas funções com `-O2` (`5` instruções de cada lado), o compilador remove o frame `rbp` e todos os *spills* `MOV`. No **alinhamento global (`needleman_wunsch`)**, a identidade cai imediatamente para **`20,00%` (`1/5`, escore `-2`, `0` lacunas e `4` substituições) nos três modos**, sendo **`A[4] <=> B[4]` (`RET` = `RET`) o único `match` global nos três modos** (alinhar `A[1]` `LEA` com `B[3]` `LEA` globalmente exigiria introduzir duas lacunas em lados opostos com custo `-4`, pior que duas substituições com custo `-2`). Já no **alinhamento local (`smith_waterman`)**, o escore é `2` com `100,00%` de identidade (`1/1`) e `20,00%` de cobertura nos três modos: em `literal` o único `match` é `A[4] <=> B[4]` (`RET`), enquanto em `operand_types` (`LEA REG, MEM`) e `opcode` (`LEA`) há empate de escore máximo `2` entre `A[1] <=> B[3]` (`LEA`, célula `H[2,4] = 2`) e `A[4] <=> B[4]` (`RET`, célula `H[5,5] = 2`), e a escolha da primeira máxima em ordem de linhas seleciona `A[1] <=> B[3]` (`LEA`).
+- **Contraprova em `-O2` (`control_unrelated_o2`):** ao compilar as mesmas duas funções com `-O2` (`5` instruções de cada lado), o compilador remove o frame `rbp` e todos os *spills* `MOV`. No **alinhamento global (`needleman_wunsch`)**, a identidade cai imediatamente para **`20,00%` (`1/5`, escore `-2`, `0` lacunas e `4` substituições) nos três modos**, sendo **`A[4] <=> B[4]` (`RET` = `RET`) o único `match` global nos três modos** (forçar o alinhamento de `A[1]` `LEA` com `B[3]` `LEA` no global exige pelo menos quatro lacunas, com custo de lacunas de `-8`). Já no **alinhamento local (`smith_waterman`)**, o escore é `2` com `100,00%` de identidade (`1/1`) e `20,00%` de cobertura nos três modos: em `literal` o único `match` é `A[4] <=> B[4]` (`RET`), enquanto em `operand_types` (`LEA REG, MEM`) e `opcode` (`LEA`) há empate de escore máximo `2` entre `A[1] <=> B[3]` (`LEA`, célula `H[2,4] = 2`) e `A[4] <=> B[4]` (`RET`, célula `H[5,5] = 2`), e a escolha da primeira máxima em ordem de linhas seleciona `A[1] <=> B[3]` (`LEA`).
 
 ---
 

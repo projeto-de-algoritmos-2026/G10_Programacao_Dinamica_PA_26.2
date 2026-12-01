@@ -29,11 +29,10 @@
     "c_compiler": "gcc (Alpine 15.2.0) 15.2.0 (target: x86_64-alpine-linux-musl)",
     "disassembler": "GNU objdump (GNU Binutils) 2.45.1 (-d -M intel --no-show-raw-insn)",
     "safety_policy": "Compilação apenas para objetos relocáveis ELF64 x86-64 (-c, arquivos .o) e desmontagem estática via objdump. Nenhum binário de amostra é vinculado ou executado.",
-    "reproduce_listings_command": "docker run --rm -v .:/work -w /work postgres:17-alpine sh datasets/generate_listings.sh",
+    "reproduce_listings_command": "python -m datasets.run_experiments --verify-docker",
     "reproduce_experiments_command": "python -m datasets.run_experiments",
     "verify_experiments_command": "python -m datasets.run_experiments --check",
     "verify_docker_command": "python -m datasets.run_experiments --verify-docker",
-    "compile_in_docker_command": "python -m datasets.run_experiments --compile-in-docker",
     "rebuild_fixtures_command": "python -m datasets.run_experiments --rebuild-fixtures"
   },
   "fixtures": [
@@ -611,6 +610,6 @@
     "text_artifacts_sha256": "Calculado sobre bytes UTF-8 com final de linha canonico LF (\\n). Verificado offline por --check.",
     "text_artifacts_sha256_crlf": "Calculado sobre bytes UTF-8 com final de linha CRLF (\\r\\n), correspondente a working tree Windows com git core.autocrlf=true. Verificado offline por --check.",
     "canonical_originals_sha256": "SHA-256 do array JSON compacto UTF-8 das strings originais (json.dumps(originals, ensure_ascii=False, separators=(',', ':'))), identico a inputs.*.sha256 do servico.",
-    "elf_object_sha256": "SHA-256 dos bytes brutos do objeto relocavel ELF64 (.o) gerado por gcc -c dentro do container Linux x86-64. Validado no manifesto pelo formato 64-hex em --check (sem Docker) e revalidado contra recompilacao real por --verify-docker ou sh datasets/generate_listings.sh."
+    "elf_object_sha256": "SHA-256 dos bytes brutos do objeto relocável ELF64 (.o) gerado por gcc -c em Linux x86-64. A opção --check valida o formato do hash e --verify-docker o compara com a recompilação em uma cópia temporária."
   }
 }

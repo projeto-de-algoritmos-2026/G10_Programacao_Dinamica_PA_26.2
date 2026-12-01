@@ -5,7 +5,6 @@ Uso:
     python -m datasets.run_experiments --check
     python -m datasets.run_experiments --rebuild-fixtures
     python -m datasets.run_experiments --verify-docker
-    python -m datasets.run_experiments --compile-in-docker
 """
 
 from __future__ import annotations
@@ -15,8 +14,10 @@ import csv
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from io import StringIO
 from pathlib import Path
 from typing import Any
@@ -36,7 +37,6 @@ from backend.analysis.service import (
 )
 
 DATASETS_DIR = REPO_ROOT / "datasets"
-FIXTURES_DIR = DATASETS_DIR / "fixtures"
 RESULTS_DIR = DATASETS_DIR / "results"
 MANIFEST_PATH = DATASETS_DIR / "manifest.json"
 GENERATE_SCRIPT_REL = "datasets/generate_listings.sh"
@@ -72,7 +72,7 @@ def verify_text_file_hashes(
     path: Path,
     *,
     expected_lf: str,
-    expected_crlf: str | None = None,
+    expected_crlf: str,
     label: str,
 ) -> None:
     """Valida que o arquivo existe e corresponde ao digest canônico LF (e CRLF no Windows)."""
@@ -85,7 +85,7 @@ def verify_text_file_hashes(
             f"Hash SHA-256 (LF) divergente para {label} ({path}): "
             f"esperado {expected_lf}, obtido {actual_lf}"
         )
-    if expected_crlf is not None and actual_crlf != expected_crlf:
+    if actual_crlf != expected_crlf:
         raise AssertionError(
             f"Hash SHA-256 (CRLF) divergente para {label} ({path}): "
             f"esperado {expected_crlf}, obtido {actual_crlf}"
@@ -246,13 +246,13 @@ def verify_provenance_for_compiled_fixture(fx: dict[str, Any]) -> list[str]:
     verify_text_file_hashes(
         src_path,
         expected_lf=origin["c_source_sha256"],
-        expected_crlf=origin.get("c_source_sha256_crlf"),
+        expected_crlf=origin["c_source_sha256_crlf"],
         label=f"fonte C de {fid}",
     )
     verify_text_file_hashes(
         listing_path,
         expected_lf=origin["listing_sha256"],
-        expected_crlf=origin.get("listing_sha256_crlf"),
+        expected_crlf=origin["listing_sha256_crlf"],
         label=f"listagem objdump de {fid}",
     )
 
@@ -298,7 +298,7 @@ def rebuild_fixtures_from_verified_provenance(manifest: dict[str, Any]) -> None:
     Preserva todos os hashes de proveniência (c_source_sha256, elf_object_sha256, listing_sha256)
     e recusa reconstrução caso alguma fonte C ou listagem tenha sido alterada sem recompilação.
     """
-    FIXTURES_DIR.mkdir(parents=True, exist_ok=True)
+    staged: dict[Path, str] = {}
 
     for fx in manifest["fixtures"]:
         fid = fx["id"]
@@ -330,139 +330,89 @@ def rebuild_fixtures_from_verified_provenance(manifest: dict[str, Any]) -> None:
                 f"({fx['canonical_originals_sha256']}) para '{fid}'."
             )
 
-        txt_path = REPO_ROOT / fx["files"]["text"]["path"]
-        json_path = REPO_ROOT / fx["files"]["json"]["path"]
+        files = {
+            "text": "\n".join(instructions) + "\n",
+            "json": json.dumps(instructions, indent=2, ensure_ascii=False) + "\n",
+        }
+        for format_name, content in files.items():
+            record = fx["files"][format_name]
+            extension = "txt" if format_name == "text" else "json"
+            path = f"datasets/fixtures/{fid}.{extension}"
+            if not re.fullmatch(r"[a-z0-9_]+", fid) or record["path"] != path:
+                raise AssertionError(f"Caminho inválido da fixture {format_name} de '{fid}'.")
+            lf = content.encode("utf-8")
+            crlf = lf.replace(b"\n", b"\r\n")
+            if (
+                hashlib.sha256(lf).hexdigest() != record["sha256"]
+                or hashlib.sha256(crlf).hexdigest() != record["sha256_crlf"]
+            ):
+                raise AssertionError(f"Hash da fixture {format_name} diverge do manifesto em '{fid}'.")
+            staged[REPO_ROOT / path] = content
 
-        _write_lf_text(txt_path, "\n".join(instructions) + "\n")
-        _write_lf_text(
-            json_path,
-            json.dumps(instructions, indent=2, ensure_ascii=False) + "\n",
-        )
-
-        verify_text_file_hashes(
-            txt_path,
-            expected_lf=fx["files"]["text"]["sha256"],
-            expected_crlf=fx["files"]["text"].get("sha256_crlf"),
-            label=f"fixture text de {fid}",
-        )
-        verify_text_file_hashes(
-            json_path,
-            expected_lf=fx["files"]["json"]["sha256"],
-            expected_crlf=fx["files"]["json"].get("sha256_crlf"),
-            label=f"fixture json de {fid}",
-        )
+    for path, content in staged.items():
+        if not path.exists() or path.read_text(encoding="utf-8") != content:
+            _write_lf_text(path, content)
 
 
-def run_docker_listings_generation(*, update_manifest: bool) -> dict[str, str]:
-    """Executa datasets/generate_listings.sh em container Linux x86-64 e valida/atualiza hashes."""
-    manifest = load_manifest()
-    cmd = [
-        "docker",
-        "run",
-        "--rm",
-        "-v",
-        ".:/work",
-        "-w",
-        "/work",
-        "postgres:17-alpine",
-        "sh",
-        GENERATE_SCRIPT_REL,
-    ]
-    proc = subprocess.run(
-        cmd,
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-    )
-    if proc.returncode != 0:
-        raise RuntimeError(
-            f"Falha ao executar '{' '.join(cmd)}' (código {proc.returncode}):\n"
-            f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
-        )
+def verify_docker_reproduction(manifest: dict[str, Any]) -> int:
+    """Compara a compilação independente com o manifesto sem escrever no checkout."""
+    with tempfile.TemporaryDirectory(prefix="threatalign-corpus-") as directory:
+        scratch = Path(directory)
+        shutil.copytree(DATASETS_DIR / "src", scratch / "datasets/src")
+        script = (REPO_ROOT / GENERATE_SCRIPT_REL).read_text(encoding="utf-8")
+        _write_lf_text(scratch / GENERATE_SCRIPT_REL, script)
+        command = [
+            "docker", "run", "--rm",
+            "--mount", f"type=bind,source={scratch},target=/work",
+            "-w", "/work", "postgres:17-alpine", "sh", GENERATE_SCRIPT_REL,
+        ]
+        output = subprocess.check_output(command, text=True, encoding="utf-8")
 
-    object_hashes: dict[str, str] = {}
-    for line in proc.stdout.splitlines():
-        m = _DOCKER_SHA_LINE_RE.match(line.strip())
-        if m is not None:
-            object_hashes[m.group(2)] = m.group(1)
+        toolchain: dict[str, str] = {}
+        metadata: dict[str, dict[str, str]] = {}
+        object_hashes: dict[str, str] = {}
+        for line in output.splitlines():
+            digest = _DOCKER_SHA_LINE_RE.fullmatch(line.strip())
+            if digest:
+                object_hashes[digest[2]] = digest[1]
+                continue
+            fields = line.split("\t")
+            if len(fields) == 2:
+                key, value = fields
+                toolchain[key] = value
+            elif len(fields) == 3:
+                key, fixture_id, value = fields
+                metadata.setdefault(fixture_id, {})[key] = value
 
-    compiled_fixtures = [
-        fx for fx in manifest["fixtures"] if fx["category"] == "compiled_c"
-    ]
-    for fx in compiled_fixtures:
-        fid = fx["id"]
-        if fid not in object_hashes:
-            raise AssertionError(
-                f"O script Docker não reportou o hash SHA-256 do objeto '{fid}.o'."
+        fixture_ids = set()
+        for fixture in manifest["fixtures"]:
+            if fixture["category"] != "compiled_c":
+                continue
+
+            fixture_id = fixture["id"]
+            fixture_ids.add(fixture_id)
+            origin = fixture["origin"]
+            actual = {**toolchain, **metadata.get(fixture_id, {})}
+            for key in (
+                "compiler", "target_triple", "disassembler", "optimization",
+                "compiler_flags", "compile_command", "disassemble_command",
+            ):
+                if actual.get(key) != origin[key]:
+                    raise AssertionError(f"Metadado {key} divergente para '{fixture_id}'.")
+
+            if object_hashes.get(fixture_id) != origin["elf_object_sha256"]:
+                raise AssertionError(f"elf_object_sha256 divergente para '{fixture_id}'.")
+
+            verify_text_file_hashes(
+                scratch / origin["listing_path"],
+                expected_lf=origin["listing_sha256"],
+                expected_crlf=origin["listing_sha256_crlf"],
+                label=f"listagem recompilada de {fixture_id}",
             )
 
-        origin = fx["origin"]
-        src_path = REPO_ROOT / origin["c_source_path"]
-        listing_path = REPO_ROOT / origin["listing_path"]
-        src_lf, src_crlf, _ = compute_text_hashes(src_path)
-        lst_lf, lst_crlf, _ = compute_text_hashes(listing_path)
-        obj_sha = object_hashes[fid]
-
-        if update_manifest:
-            origin["c_source_sha256"] = src_lf
-            origin["c_source_sha256_crlf"] = src_crlf
-            origin["elf_object_sha256"] = obj_sha
-            origin["listing_sha256"] = lst_lf
-            origin["listing_sha256_crlf"] = lst_crlf
-
-            # Atualiza também a fatia/contagem/endereços e fixtures a partir da listagem recém-gerada
-            insns, start_addr, end_addr = extract_listing_region(
-                listing_path,
-                expected_object_path=f"datasets/build/{fid}.o",
-                expected_elf_format=origin["elf_object_format"],
-                expected_section=fx["region"]["section"],
-                expected_symbol=fx["region"]["symbol"],
-                expected_slice=None,
-            )
-            fx["region"]["start_address"] = start_addr
-            fx["region"]["last_instruction_address"] = end_addr
-            fx["region"]["instruction_slice"] = f"[0..{len(insns)})"
-            fx["instruction_count"] = len(insns)
-            fx["canonical_originals_sha256"] = compute_originals_sha256(insns)
-
-            txt_path = REPO_ROOT / fx["files"]["text"]["path"]
-            json_path = REPO_ROOT / fx["files"]["json"]["path"]
-            _write_lf_text(txt_path, "\n".join(insns) + "\n")
-            _write_lf_text(
-                json_path,
-                json.dumps(insns, indent=2, ensure_ascii=False) + "\n",
-            )
-            txt_lf, txt_crlf, _ = compute_text_hashes(txt_path)
-            js_lf, js_crlf, _ = compute_text_hashes(json_path)
-            fx["files"]["text"]["sha256"] = txt_lf
-            fx["files"]["text"]["sha256_crlf"] = txt_crlf
-            fx["files"]["json"]["sha256"] = js_lf
-            fx["files"]["json"]["sha256_crlf"] = js_crlf
-        else:
-            if src_lf != origin["c_source_sha256"]:
-                raise AssertionError(
-                    f"c_source_sha256 divergente em '{fid}': manifesto={origin['c_source_sha256']}, atual={src_lf}"
-                )
-            if obj_sha != origin["elf_object_sha256"]:
-                raise AssertionError(
-                    f"elf_object_sha256 divergente após recompilação Docker em '{fid}': "
-                    f"manifesto={origin['elf_object_sha256']}, compilado={obj_sha}"
-                )
-            if lst_lf != origin["listing_sha256"]:
-                raise AssertionError(
-                    f"listing_sha256 divergente após desmontagem Docker em '{fid}': "
-                    f"manifesto={origin['listing_sha256']}, desmontado={lst_lf}"
-                )
-
-    if update_manifest:
-        _write_lf_text(
-            MANIFEST_PATH,
-            json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
-        )
-
-    return object_hashes
+        if object_hashes.keys() != fixture_ids:
+            raise AssertionError("O conjunto de objetos recompilados diverge do manifesto.")
+        return len(fixture_ids)
 
 
 def verify_manifest_and_fixtures(manifest: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -485,13 +435,13 @@ def verify_manifest_and_fixtures(manifest: dict[str, Any]) -> dict[str, dict[str
         verify_text_file_hashes(
             txt_path,
             expected_lf=fx["files"]["text"]["sha256"],
-            expected_crlf=fx["files"]["text"].get("sha256_crlf"),
+            expected_crlf=fx["files"]["text"]["sha256_crlf"],
             label=f"fixture text de {fid}",
         )
         verify_text_file_hashes(
             json_path,
             expected_lf=fx["files"]["json"]["sha256"],
-            expected_crlf=fx["files"]["json"].get("sha256_crlf"),
+            expected_crlf=fx["files"]["json"]["sha256_crlf"],
             label=f"fixture json de {fid}",
         )
 
@@ -779,7 +729,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Executa ou verifica o dataset e os experimentos de utilidade da TA-10."
     )
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--rebuild-fixtures",
         action="store_true",
         help=(
@@ -787,7 +738,7 @@ def main(argv: list[str] | None = None) -> int:
             "preservando hashes de proveniência e recusando fontes C ou listagens alteradas."
         ),
     )
-    parser.add_argument(
+    mode.add_argument(
         "--check",
         action="store_true",
         help=(
@@ -796,7 +747,7 @@ def main(argv: list[str] | None = None) -> int:
             "reprodução exata dos resultados brutos."
         ),
     )
-    parser.add_argument(
+    mode.add_argument(
         "--verify-docker",
         action="store_true",
         help=(
@@ -804,33 +755,13 @@ def main(argv: list[str] | None = None) -> int:
             "e verifica elf_object_sha256 (.o) e listing_sha256 contra o manifesto."
         ),
     )
-    parser.add_argument(
-        "--compile-in-docker",
-        action="store_true",
-        help=(
-            "Recompila as fontes C e regera listagens objdump via Docker (datasets/generate_listings.sh), "
-            "atualizando proveniência (c_source_sha256, elf_object_sha256, listing_sha256) e fixtures."
-        ),
-    )
     args = parser.parse_args(argv)
-
-    if args.compile_in_docker:
-        obj_hashes = run_docker_listings_generation(update_manifest=True)
-        print(
-            f"[OK] Compilação e desmontagem via Docker concluídas ({len(obj_hashes)} objetos ELF64 .o)."
-        )
-
-    if args.verify_docker:
-        obj_hashes = run_docker_listings_generation(update_manifest=False)
-        print(
-            f"[OK] Hashes elf_object_sha256 (.o) e listagens objdump verificados via Docker "
-            f"({len(obj_hashes)} objetos ELF64 .o)."
-        )
-
     manifest = load_manifest()
 
     if args.rebuild_fixtures:
         rebuild_fixtures_from_verified_provenance(manifest)
+        print("[OK] Fixtures reconstruídas usando a proveniência registrada.")
+        return 0
 
     fixtures_by_id = verify_manifest_and_fixtures(manifest)
     raw_bundle, csv_rows = execute_protocol(manifest, fixtures_by_id)
@@ -855,6 +786,10 @@ def main(argv: list[str] | None = None) -> int:
             raise AssertionError(
                 "datasets/results/summary_metrics.csv diverge da reexecução determinística."
             )
+
+        if args.verify_docker:
+            count = verify_docker_reproduction(manifest)
+            print(f"[OK] Proveniência recompilada em diretório temporário ({count} objetos ELF64).")
 
         print_summary_table(csv_rows)
         mode_label = (

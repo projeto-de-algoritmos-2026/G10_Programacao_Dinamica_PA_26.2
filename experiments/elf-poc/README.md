@@ -2,7 +2,7 @@
 
 Artefatos de verificação da issue **TA-07** documentados em [`docs/poc-elf.md`](../../docs/poc-elf.md).
 
-Execute apenas as amostras de teste geradas pelo roteiro. A configuração da PoC monta o checkout para o compilador, e o processo de desmontagem ainda consegue ler esse volume. A PoC mantém os binários inertes e executa apenas as ferramentas de compilação e análise.
+Execute o roteiro de verificação com as amostras benignas de teste, tratadas como dados inertes. A configuração da PoC monta o checkout para o compilador, e o processo de desmontagem ainda consegue ler esse volume.
 
 ## Estrutura
 
@@ -15,7 +15,7 @@ Execute apenas as amostras de teste geradas pelo roteiro. A configuração da Po
 
 ## Reprodução
 
-Na raiz do repositório:
+Na raiz de uma cópia descartável do repositório, execute os comandos em PowerShell. O roteiro regrava as amostras e `results.json`.
 
 ```powershell
 docker build --build-arg BASE_IMAGE='python:3.12.16-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016' -t threatalign-elf-poc:ta07 experiments/elf-poc

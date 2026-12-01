@@ -13,7 +13,7 @@
 
 A revisão independente reexecutou a PoC em Linux x86-64 e confirmou a paridade com `objdump` nas duas amostras. O critério 3 ficou pendente na configuração testada.
 
-- O processo que analisa o ELF executa com UID e GID 65534, mas conserva o grupo suplementar 0 e enxerga o repositório montado em `/workspace`. Uma sonda executada com as mesmas credenciais leu um arquivo do checkout de teste. As cotas de escrita e o diretório temporário não restringem essa leitura.
+- O processo que analisa o ELF executa com UID e GID 65534, conserva o grupo suplementar 0 e enxerga o repositório montado em `/workspace`. Uma sonda executada com as mesmas credenciais confirmou, via `os.access`, permissão de leitura em um arquivo do checkout de teste. As cotas de escrita e o diretório temporário não restringem essa leitura.
 - Com cota de resposta de 256 bytes, o worker recusou a resposta de sucesso, mas sua mensagem de erro ocupou 380 bytes em stdout. O supervisor acumula a saída do processo sem aplicar a cota durante a leitura.
 
 O worker precisa receber somente os dados selecionados em um ambiente sem acesso ao checkout. O supervisor precisa aplicar a cota durante a leitura, testar encerramento e rejeitar respostas inválidas. A PoC fica restrita às amostras benignas controladas.
@@ -35,11 +35,10 @@ A sondagem inicial da sessão verificou o host Windows 11, o subsistema WSL2 e o
 
 ### Comandos para reproduzir a PoC
 
-No diretório raiz do repositório, com o Docker Engine ativo (`linux/amd64`):
+Na raiz de uma cópia descartável do repositório, execute os comandos em PowerShell com o Docker Engine ativo (`linux/amd64`). O roteiro regrava as amostras e `results.json`.
 
 ```powershell
-# 1. Construir a imagem local da PoC (usa python:3.12-slim-bookworm por padrão
-#    ou uma base Debian 13 local via --build-arg BASE_IMAGE=...)
+# 1. Construir a imagem da PoC com a base pública Debian 13 usada na reprodução
 docker build --build-arg BASE_IMAGE='python:3.12.16-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016' -t threatalign-elf-poc:ta07 experiments/elf-poc
 
 # 2. Executar o arnês completo da PoC sem acesso à rede (--network=none)
@@ -201,7 +200,7 @@ O worker [`experiments/elf-poc/poc_worker.py`](../experiments/elf-poc/poc_worker
 | **1. Validação ELF x86-64 e região executável** | Validado nas duas amostras controladas. A prova verifica arquitetura, a seção selecionada e os limites no arquivo. | Atendido nas amostras. A presença do CRT em binários gerais é uma limitação da comparação por seção. |
 | **2. Metadados, paridade e desmontagem parcial** | Endereços, tamanhos, ordem, tipagem e contagens concordaram com `objdump` nos 40 registros. Seção vazia e consumo parcial retornaram erros explícitos. | Atendido nas amostras. Os textos literais dos desmontadores têm diferenças de grafia. |
 | **3. Cotas e isolamento no ambiente escolhido** | O Linux containerizado demonstrou bloqueio de rede, cotas de CPU e memória, prazo e limpeza. O worker conseguiu ler o workspace e a saída do erro excedeu a cota sem contenção pelo supervisor. | Pendente. Esses dois pontos bloqueiam a TA-09 no P0. |
-| **4. Rejeição de fixtures inválidas, arquiteturas incompatíveis, seções indisponíveis e excesso de limite com recuperação e amostras inertes** | **Cumprido integralmente.** Todos os códigos de erro (`invalid_elf_format`, `unsupported_architecture`, `section_not_found`, `section_not_executable`, `invalid_section_bounds`, `file_size_limit_exceeded`, `region_byte_limit_exceeded`, `instruction_count_limit_exceeded`, `worker_response_limit_exceeded`, `worker_timeout`) e a recuperação imediata (`post_failure_recovery`) foram verificados. Amostras salvas com modo `0644` (`.elf.bin`). | **Cumprido.** |
+| **4. Rejeições, recuperação e amostras inertes** | O roteiro verificou rejeição de arquivo inválido, arquitetura incompatível, seção indisponível, excesso de cota e timeout. A extração válida subsequente teve êxito. As amostras foram tratadas como dados. | Os casos exercitados passaram. A recuperação de falhas do protocolo entre supervisor e worker ainda precisa ser validada. |
 | **5. Reexecução a partir do código-fonte e decisão documentada** | A receita automatizada foi reexecutada em cópia descartável com a base pública Debian 13 indicada acima. O GCC 14.2 e o GNU objdump 2.44 reproduziram os hashes dos dois ELFs. | Atendido. Os tempos, os metadados de plataforma e os hashes dos arquivos C com finais de linha diferentes podem variar. |
 
 ### Encaminhamento

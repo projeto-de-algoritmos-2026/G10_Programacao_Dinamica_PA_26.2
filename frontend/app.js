@@ -91,6 +91,38 @@ const el = {
   auditShaB: document.getElementById("audit-sha-b"),
   auditListA: document.getElementById("audit-list-a"),
   auditListB: document.getElementById("audit-list-b"),
+  visualLabPanel: document.getElementById("visual-lab-panel"),
+  labBudgetBadge: document.getElementById("lab-budget-badge"),
+  btnLabToggleAlg: document.getElementById("btn-lab-toggle-alg"),
+  labNotice: document.getElementById("lab-notice"),
+  labBody: document.getElementById("lab-body"),
+  labModeSummary: document.getElementById("lab-mode-summary"),
+  btnStepStart: document.getElementById("btn-step-start"),
+  btnStepPrev: document.getElementById("btn-step-prev"),
+  btnStepNext: document.getElementById("btn-step-next"),
+  btnStepEnd: document.getElementById("btn-step-end"),
+  btnStepAll: document.getElementById("btn-step-all"),
+  labStepIndicator: document.getElementById("lab-step-indicator"),
+  labStepDetail: document.getElementById("lab-step-detail"),
+  labMatrixTable: document.getElementById("lab-matrix-table"),
+  labStepsList: document.getElementById("lab-steps-list"),
+};
+
+const DIRECTION_ARROWS = {
+  diagonal: "↖",
+  up: "↑",
+  left: "←",
+};
+
+const DIRECTION_LABELS = {
+  diagonal: "diagonal",
+  up: "cima (lacuna em B)",
+  left: "esquerda (lacuna em A)",
+};
+
+const labState = {
+  data: null,
+  activeStepIndex: null, // null = caminho completo; 0..K-1 = passo selecionado
 };
 
 function formatPercent(value) {
@@ -322,6 +354,249 @@ function attachFileLoader(fileInput, formatSelect, textarea) {
   });
 }
 
+function formatCell(cell) {
+  if (!cell) {
+    return "—";
+  }
+  return `(${cell.i}, ${cell.j})`;
+}
+
+function clearColumnHighlight() {
+  el.columnsTbody.querySelectorAll("tr.row-highlighted").forEach((row) => {
+    row.classList.remove("row-highlighted");
+  });
+}
+
+function highlightColumnRow(columnIndex) {
+  clearColumnHighlight();
+  if (columnIndex === null || columnIndex === undefined) {
+    return;
+  }
+  const rows = el.columnsTbody.querySelectorAll("tr");
+  if (rows[columnIndex]) {
+    rows[columnIndex].classList.add("row-highlighted");
+  }
+}
+
+function showLabNotice(message, badgeText) {
+  labState.data = null;
+  labState.activeStepIndex = null;
+  el.labBody.classList.add("hidden");
+  el.labNotice.classList.remove("hidden");
+  el.labNotice.textContent = message;
+  el.labBudgetBadge.textContent = badgeText || "";
+  clearColumnHighlight();
+}
+
+function renderLabStepState() {
+  const traceData = labState.data;
+  if (!traceData) {
+    return;
+  }
+  const lab = traceData.visual_lab;
+  const steps = lab.traceback_steps;
+  const totalSteps = steps.length;
+  const activeIdx = labState.activeStepIndex;
+
+  // Atualiza destaque das células da matriz
+  const cells = el.labMatrixTable.querySelectorAll("td[data-row]");
+  cells.forEach((td) => {
+    td.classList.remove("cell-active-from", "cell-active-to");
+  });
+
+  // Atualiza lista de passos
+  const stepItems = el.labStepsList.querySelectorAll("li");
+  stepItems.forEach((li, idx) => {
+    li.classList.toggle("is-active", activeIdx === idx);
+  });
+
+  el.btnStepAll.classList.toggle("is-active", activeIdx === null);
+  el.btnStepStart.disabled = totalSteps === 0 || activeIdx === 0;
+  el.btnStepPrev.disabled = totalSteps === 0 || activeIdx === 0;
+  el.btnStepNext.disabled = totalSteps === 0 || activeIdx === totalSteps - 1;
+  el.btnStepEnd.disabled = totalSteps === 0 || activeIdx === totalSteps - 1;
+  el.btnStepAll.disabled = totalSteps === 0;
+
+  if (totalSteps === 0) {
+    el.labStepIndicator.textContent = "0 passos";
+    el.labStepDetail.textContent =
+      traceData.status === "no_positive_alignment"
+        ? "Smith–Waterman: escore máximo 0 — nenhum trecho local positivo encontrado; traceback não emite colunas."
+        : "Sequências vazias — traceback inicia e termina em (0, 0) sem emitir colunas.";
+    clearColumnHighlight();
+    return;
+  }
+
+  if (activeIdx === null) {
+    el.labStepIndicator.textContent = `Caminho completo (${totalSteps} passos)`;
+    el.labStepDetail.textContent =
+      `Início em ${formatCell(lab.start_cell)} → término em ${formatCell(lab.stop_cell)} · ` +
+      `escore reconstruído = ${traceData.score}. Clique em um passo ou célula destacada para inspecionar a transição.`;
+    clearColumnHighlight();
+    return;
+  }
+
+  const step = steps[activeIdx];
+  el.labStepIndicator.textContent = `Passo ${step.step} / ${totalSteps}`;
+  const arrow = DIRECTION_ARROWS[step.direction] || "";
+  const dirLabel = DIRECTION_LABELS[step.direction] || step.direction;
+  const tokA = step.token_a !== null ? step.token_a : "—";
+  const tokB = step.token_b !== null ? step.token_b : "—";
+  const signDelta = step.delta >= 0 ? `+${step.delta}` : String(step.delta);
+  el.labStepDetail.textContent =
+    `Passo ${step.step}: ${formatCell(step.from_cell)} ${arrow} ${formatCell(step.to_cell)} ` +
+    `[${dirLabel}] · operação=${step.operation} · A=${tokA} | B=${tokB} · ` +
+    `escore: ${step.prev_score} (${signDelta}) = ${step.cell_score} · coluna #${step.column_index + 1}`;
+
+  const fromTd = el.labMatrixTable.querySelector(
+    `td[data-row="${step.from_cell.i}"][data-col="${step.from_cell.j}"]`
+  );
+  const toTd = el.labMatrixTable.querySelector(
+    `td[data-row="${step.to_cell.i}"][data-col="${step.to_cell.j}"]`
+  );
+  if (fromTd) {
+    fromTd.classList.add("cell-active-from");
+  }
+  if (toTd) {
+    toTd.classList.add("cell-active-to");
+  }
+  highlightColumnRow(step.column_index);
+}
+
+function renderVisualLab(traceData) {
+  labState.data = traceData;
+  labState.activeStepIndex = null;
+
+  const lab = traceData.visual_lab;
+  const allocated = lab.rows * lab.cols;
+  el.labBudgetBadge.textContent =
+    `${allocated} / ${lab.limits.max_cells} cél. (máx. ${lab.limits.max_instructions_per_side}/lado)`;
+
+  el.labNotice.classList.add("hidden");
+  el.labBody.classList.remove("hidden");
+
+  const isGlobal = traceData.algorithm === "needleman_wunsch";
+  const borderDesc = isGlobal
+    ? "Needleman–Wunsch (Global): bordas D[i,0]=i·g e D[0,j]=j·g, início em (n, m), parada em (0, 0)."
+    : "Smith–Waterman (Local): bordas zeradas e piso em 0, início no primeiro máximo positivo, parada na primeira célula 0.";
+  el.labModeSummary.textContent =
+    `${borderDesc} Início: ${formatCell(lab.start_cell)} · Fim: ${formatCell(lab.stop_cell)} · Passos: ${lab.traceback_steps.length}.`;
+
+  // Mapeia células no caminho e passo que sai de cada célula
+  const pathSet = new Set(lab.path_cells.map((c) => `${c.i},${c.j}`));
+  const stepByFrom = new Map();
+  lab.traceback_steps.forEach((step, idx) => {
+    stepByFrom.set(`${step.from_cell.i},${step.from_cell.j}`, { step, idx });
+  });
+
+  // Constrói a tabela da matriz via DOM seguro (textContent)
+  el.labMatrixTable.replaceChildren();
+  const thead = document.createElement("thead");
+  const headRow = document.createElement("tr");
+  const corner = document.createElement("th");
+  corner.textContent = "i \\ j";
+  headRow.appendChild(corner);
+  lab.col_labels.forEach((label, j) => {
+    const th = document.createElement("th");
+    th.textContent = `${label} (${j})`;
+    headRow.appendChild(th);
+  });
+  thead.appendChild(headRow);
+  el.labMatrixTable.appendChild(thead);
+
+  const tbody = document.createElement("tbody");
+  lab.matrix.forEach((rowValues, i) => {
+    const tr = document.createElement("tr");
+    const rowHead = document.createElement("th");
+    rowHead.textContent = `${lab.row_labels[i]} (${i})`;
+    tr.appendChild(rowHead);
+
+    rowValues.forEach((val, j) => {
+      const td = document.createElement("td");
+      td.dataset.row = String(i);
+      td.dataset.col = String(j);
+      td.textContent = String(val);
+
+      const key = `${i},${j}`;
+      if (pathSet.has(key)) {
+        td.classList.add("cell-path");
+      }
+      if (lab.start_cell && lab.start_cell.i === i && lab.start_cell.j === j) {
+        td.classList.add("cell-start");
+      }
+      if (lab.stop_cell && lab.stop_cell.i === i && lab.stop_cell.j === j) {
+        td.classList.add("cell-stop");
+      }
+
+      const stepInfo = stepByFrom.get(key);
+      if (stepInfo) {
+        const arrowSpan = document.createElement("span");
+        arrowSpan.className = "cell-arrow";
+        arrowSpan.textContent = DIRECTION_ARROWS[stepInfo.step.direction] || "";
+        td.appendChild(arrowSpan);
+        td.title = `Passo ${stepInfo.step.step}: ${stepInfo.step.direction} (${stepInfo.step.operation})`;
+        td.addEventListener("click", () => {
+          labState.activeStepIndex = stepInfo.idx;
+          renderLabStepState();
+        });
+      }
+      tr.appendChild(td);
+    });
+    tbody.appendChild(tr);
+  });
+  el.labMatrixTable.appendChild(tbody);
+
+  // Lista ordenada dos passos do traceback
+  el.labStepsList.replaceChildren();
+  lab.traceback_steps.forEach((step, idx) => {
+    const li = document.createElement("li");
+    const arrow = DIRECTION_ARROWS[step.direction] || "";
+    const tokA = step.token_a !== null ? step.token_a : "—";
+    const tokB = step.token_b !== null ? step.token_b : "—";
+    const signDelta = step.delta >= 0 ? `+${step.delta}` : String(step.delta);
+    li.textContent =
+      `${formatCell(step.from_cell)} ${arrow} ${formatCell(step.to_cell)} · ` +
+      `${step.direction} · ${step.operation} (${tokA} | ${tokB}) · ` +
+      `${step.prev_score} (${signDelta}) = ${step.cell_score} [col #${step.column_index + 1}]`;
+    li.addEventListener("click", () => {
+      labState.activeStepIndex = idx;
+      renderLabStepState();
+    });
+    el.labStepsList.appendChild(li);
+  });
+
+  renderLabStepState();
+}
+
+async function fetchVisualLab(payload) {
+  try {
+    const response = await fetch("/align/trace", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const body = await response.json();
+    if (!response.ok) {
+      const err = body.error || {};
+      const badge =
+        err.details && err.details.max_cells
+          ? `Limite visual: ${err.details.max_cells} cél.`
+          : "Indisponível";
+      showLabNotice(
+        err.message || "Não foi possível carregar o laboratório visual.",
+        badge
+      );
+      return;
+    }
+    renderVisualLab(body);
+  } catch {
+    showLabNotice(
+      "Não foi possível consultar /align/trace para o laboratório visual.",
+      "Erro de rede"
+    );
+  }
+}
+
 async function handleSubmit(event) {
   event.preventDefault();
   clearError();
@@ -357,6 +632,7 @@ async function handleSubmit(event) {
       return;
     }
     renderResult(body);
+    await fetchVisualLab(payload);
   } catch {
     showError({
       code: "network_error",
@@ -372,6 +648,67 @@ async function handleSubmit(event) {
 
 document.querySelectorAll("[data-preset]").forEach((btn) => {
   btn.addEventListener("click", () => applyPreset(btn.dataset.preset));
+});
+
+el.btnStepStart.addEventListener("click", () => {
+  if (labState.data && labState.data.visual_lab.traceback_steps.length > 0) {
+    labState.activeStepIndex = 0;
+    renderLabStepState();
+  }
+});
+
+el.btnStepPrev.addEventListener("click", () => {
+  if (!labState.data) {
+    return;
+  }
+  const total = labState.data.visual_lab.traceback_steps.length;
+  if (total === 0) {
+    return;
+  }
+  if (labState.activeStepIndex === null) {
+    labState.activeStepIndex = total - 1;
+  } else if (labState.activeStepIndex > 0) {
+    labState.activeStepIndex -= 1;
+  }
+  renderLabStepState();
+});
+
+el.btnStepNext.addEventListener("click", () => {
+  if (!labState.data) {
+    return;
+  }
+  const total = labState.data.visual_lab.traceback_steps.length;
+  if (total === 0) {
+    return;
+  }
+  if (labState.activeStepIndex === null) {
+    labState.activeStepIndex = 0;
+  } else if (labState.activeStepIndex < total - 1) {
+    labState.activeStepIndex += 1;
+  }
+  renderLabStepState();
+});
+
+el.btnStepEnd.addEventListener("click", () => {
+  if (labState.data && labState.data.visual_lab.traceback_steps.length > 0) {
+    labState.activeStepIndex = labState.data.visual_lab.traceback_steps.length - 1;
+    renderLabStepState();
+  }
+});
+
+el.btnStepAll.addEventListener("click", () => {
+  if (labState.data) {
+    labState.activeStepIndex = null;
+    renderLabStepState();
+  }
+});
+
+el.btnLabToggleAlg.addEventListener("click", () => {
+  el.algorithm.value =
+    el.algorithm.value === "needleman_wunsch"
+      ? "smith_waterman"
+      : "needleman_wunsch";
+  el.form.requestSubmit();
 });
 
 attachFileLoader(el.fileA, el.formatA, el.contentA);

@@ -32,6 +32,10 @@ def test_frontend_assets_served_on_same_origin() -> None:
         'id="error-box"',
         'id="result-section"',
         'id="columns-tbody"',
+        'id="visual-lab-panel"',
+        'id="lab-matrix-table"',
+        'id="lab-steps-list"',
+        'id="btn-lab-toggle-alg"',
     ):
         assert element_id in html
 

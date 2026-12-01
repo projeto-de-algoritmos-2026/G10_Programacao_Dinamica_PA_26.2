@@ -1,0 +1,9 @@
+[
+  "xor    esi,edx",
+  "mov    eax,edx",
+  "lea    edx,[rsi+rdi*1-0x7a143595]",
+  "rol    edx,0x5",
+  "add    edx,0x10203040",
+  "xor    eax,edx",
+  "ret"
+]

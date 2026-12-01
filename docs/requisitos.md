@@ -55,3 +55,29 @@ Fontes locais consultadas. `Plano_de_Ensino_-_Projeto_de_Algoritmos_2026-2_assin
 | **Extração ELF** | O ambiente textual está definido. A TA-07 valida separadamente um Linux x86-64 adequado ao isolamento e às cotas do worker. Somente após esse aceite a TA-09 habilita o fluxo ELF. |
 
 As responsabilidades entre camadas estão na [arquitetura](arquitetura.md). As regras de dados, erros e exemplos verificáveis estão no [contrato](contratos.md).
+
+## Evidências da entrega
+
+| Requisitos | Issues | Onde conferir |
+|---|---|---|
+| RF-01 e RF-02 | [TA-04], [TA-05] | [Testes de importação e normalização](../backend/tests/test_import_normalization.py), [integração HTTP](../backend/tests/test_api.py) e [exemplos do contrato](../backend/tests/fixtures/ta01-align.json). |
+| RF-03, RF-04 e RNF-01 | [TA-02], [TA-03], [TA-08] | [Provas e matrizes resolvidas](algoritmos.md) e testes de [Needleman–Wunsch](../backend/tests/test_needleman_wunsch.py) e [Smith–Waterman](../backend/tests/test_smith_waterman.py), incluindo o oráculo. |
+| RF-05 e RF-06 | [TA-04], [TA-05], [TA-06] | [Testes HTTP](../backend/tests/test_api.py), [testes dos arquivos da interface](../backend/tests/test_frontend.py) e [roteiro no navegador](demonstracao.md#verificação-da-interface-no-ensaio). |
+| RF-07 | [TA-07], [TA-09] | [Evidências e decisão sobre ELF](poc-elf.md). |
+| RNF-02 | [TA-02], [TA-03], [TA-05], [TA-08] | [Regras de desempate](algoritmos.md), [fixtures de referência](../backend/tests/fixtures/ta01-align.json) e [verificação de repetição na interface](demonstracao.md#verificação-da-interface-no-ensaio). |
+| RNF-03 | [TA-04], [TA-05], [TA-08] | [Testes de quantidade e bytes por instrução](../backend/tests/test_import_normalization.py), [testes de cotas e admissão HTTP](../backend/tests/test_api.py), [contrato de limites](contratos.md#limites-e-erros) e [resultados do benchmark](resultados.md). |
+| RNF-04 | [TA-05], [TA-07], [TA-09] | [Ponto de entrada local](../backend/api/main.py), [teste do fluxo textual independente do extra ELF](../backend/tests/test_api.py) e [registro dos controles de isolamento na PoC](poc-elf.md). |
+| RNF-05 e RNF-06 | [TA-01], [TA-08], [TA-10], [TA-11] | [Índice e comandos de reprodução](../README.md), [resultados experimentais](resultados.md) e [roteiro de demonstração](demonstracao.md). |
+| RA-01 a RA-04 | [TA-02], [TA-03], [TA-06], [TA-11] | [Roteiro e checklist acadêmico](demonstracao.md), [fundamentação algorítmica](algoritmos.md) e histórico do repositório da organização. |
+
+[TA-01]: https://github.com/projeto-de-algoritmos-2026/G10_Programacao_Dinamica_PA_26.2/issues/1
+[TA-02]: https://github.com/projeto-de-algoritmos-2026/G10_Programacao_Dinamica_PA_26.2/issues/2
+[TA-03]: https://github.com/projeto-de-algoritmos-2026/G10_Programacao_Dinamica_PA_26.2/issues/3
+[TA-04]: https://github.com/projeto-de-algoritmos-2026/G10_Programacao_Dinamica_PA_26.2/issues/4
+[TA-05]: https://github.com/projeto-de-algoritmos-2026/G10_Programacao_Dinamica_PA_26.2/issues/5
+[TA-06]: https://github.com/projeto-de-algoritmos-2026/G10_Programacao_Dinamica_PA_26.2/issues/6
+[TA-07]: https://github.com/projeto-de-algoritmos-2026/G10_Programacao_Dinamica_PA_26.2/issues/7
+[TA-08]: https://github.com/projeto-de-algoritmos-2026/G10_Programacao_Dinamica_PA_26.2/issues/8
+[TA-09]: https://github.com/projeto-de-algoritmos-2026/G10_Programacao_Dinamica_PA_26.2/issues/9
+[TA-10]: https://github.com/projeto-de-algoritmos-2026/G10_Programacao_Dinamica_PA_26.2/issues/10
+[TA-11]: https://github.com/projeto-de-algoritmos-2026/G10_Programacao_Dinamica_PA_26.2/issues/11

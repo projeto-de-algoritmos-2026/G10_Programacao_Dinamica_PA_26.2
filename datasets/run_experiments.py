@@ -350,7 +350,9 @@ def rebuild_fixtures_from_verified_provenance(manifest: dict[str, Any]) -> None:
             staged[REPO_ROOT / path] = content
 
     for path, content in staged.items():
-        if not path.exists() or path.read_text(encoding="utf-8") != content:
+        expected_lf = content.encode("utf-8")
+        expected_crlf = expected_lf.replace(b"\n", b"\r\n")
+        if not path.exists() or path.read_bytes() not in (expected_lf, expected_crlf):
             _write_lf_text(path, content)
 
 

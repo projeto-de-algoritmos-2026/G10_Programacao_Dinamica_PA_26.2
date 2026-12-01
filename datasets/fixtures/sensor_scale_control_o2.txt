@@ -1,0 +1,5 @@
+sub    edi,edx
+imul   edi,esi
+shr    edi,0x4
+lea    eax,[rdi+0x6ab3]
+ret

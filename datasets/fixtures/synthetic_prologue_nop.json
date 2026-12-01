@@ -1,0 +1,9 @@
+[
+  "PUSH RBP",
+  "MOV RBP, RSP",
+  "MOV EAX, 10",
+  "ADD EAX, 5",
+  "NOP",
+  "POP RBP",
+  "RET"
+]

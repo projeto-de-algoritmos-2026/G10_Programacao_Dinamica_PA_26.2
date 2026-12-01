@@ -1,0 +1,25 @@
+
+datasets/build/sensor_scale_control_o0.o:     file format elf64-x86-64
+
+
+Disassembly of section .text:
+
+0000000000000000 <scale_sensor_reading>:
+   0:	push   rbp
+   1:	mov    rbp,rsp
+   4:	mov    DWORD PTR [rbp-0x14],edi
+   7:	mov    DWORD PTR [rbp-0x18],esi
+   a:	mov    DWORD PTR [rbp-0x1c],edx
+   d:	mov    eax,DWORD PTR [rbp-0x14]
+  10:	sub    eax,DWORD PTR [rbp-0x1c]
+  13:	mov    DWORD PTR [rbp-0x4],eax
+  16:	mov    eax,DWORD PTR [rbp-0x4]
+  19:	imul   eax,DWORD PTR [rbp-0x18]
+  1d:	mov    DWORD PTR [rbp-0x8],eax
+  20:	mov    eax,DWORD PTR [rbp-0x8]
+  23:	shr    eax,0x4
+  26:	mov    DWORD PTR [rbp-0xc],eax
+  29:	mov    eax,DWORD PTR [rbp-0xc]
+  2c:	add    eax,0x6ab3
+  31:	pop    rbp
+  32:	ret

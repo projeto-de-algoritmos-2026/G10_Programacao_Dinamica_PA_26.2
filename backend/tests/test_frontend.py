@@ -32,6 +32,8 @@ def test_frontend_assets_served_on_same_origin() -> None:
         'id="error-box"',
         'id="result-section"',
         'id="columns-tbody"',
+        'id="btn-export-json"',
+        'id="btn-export-md"',
     ):
         assert element_id in html
 

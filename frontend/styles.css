@@ -295,6 +295,19 @@ textarea:focus {
   font-family: var(--mono);
 }
 
+.summary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.export-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
 .badge {
   display: inline-block;
   padding: 0.2rem 0.55rem;

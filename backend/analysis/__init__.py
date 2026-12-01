@@ -24,6 +24,15 @@ from backend.analysis.normalizer import (
     normalize_instruction,
     normalize_sequence,
 )
+from backend.analysis.report import (
+    REPORT_LIMITATIONS,
+    REPORT_SCHEMA_ID,
+    REPORT_SCHEMA_VERSION,
+    build_comparison_report,
+    export_comparison_report,
+    render_report_markdown,
+    replay_comparison_report,
+)
 from backend.analysis.service import (
     ALGORITHM_VERSION,
     CONTRACT_VERSION,
@@ -52,12 +61,19 @@ __all__ = [
     "NormalizedInstruction",
     "OperandType",
     "REGISTERS",
+    "REPORT_LIMITATIONS",
+    "REPORT_SCHEMA_ID",
+    "REPORT_SCHEMA_VERSION",
     "ThreatAlignError",
+    "build_comparison_report",
     "classify_operand",
     "compare_sequences",
     "compute_originals_sha256",
+    "export_comparison_report",
     "import_sequence",
     "normalize_instruction",
     "normalize_sequence",
     "parse_instruction",
+    "render_report_markdown",
+    "replay_comparison_report",
 ]

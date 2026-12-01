@@ -91,3 +91,9 @@ Falhas de transporte, validação e execução usam `{ "error": { "code": string
 A [fixture JSON da TA-01](../backend/tests/fixtures/ta01-align.json) tem requisição, código HTTP e corpo esperado para a inserção global de `NOP`, ausência de alinhamento local e operando tipado inválido. As respostas de sucesso omitem `algorithm_stats.elapsed_ms` das comparações exatas. O teste deve verificar seu tipo e intervalo separadamente.
 
 Na TA-09, o adaptador ELF pode produzir o mesmo formato canônico com `format: "elf"`, `source_position: null` e `address` em hexadecimal minúsculo com prefixo `0x`. A proveniência inclui o SHA-256 do arquivo, arquitetura, nome e índice da seção, faixa de endereços e contagens de bytes e instruções. O transporte para inspeção e seleção da região, bem como seus erros de arquivo, arquitetura e região, será detalhado após o aceite da TA-07.
+
+## Relatório exportável e reexecução (`POST /align/report` — TA-13)
+
+`POST /align/report` aceita o mesmo corpo JSON de `POST /align` (com as mesmas cotas e trava de admissão) e exporta um relatório versionado (`schema: "threatalign.comparison_report"`, `report_version: "1.0"`, cabeçalho `X-ThreatAlign-Report-Version: 1.0`). O documento registra `generated_at`, `versions`, `parameters`, `regions` (digests, totais, intervalos alinhados e coberturas), `reproduction` (requisição completa e referências por SHA-256), `inputs`, `result` (status, escore, intervalos, métricas, colunas e estatísticas) e `limitations`. O parâmetro opcional `?format=markdown` gera uma síntese legível em Markdown.
+
+`POST /align/report/replay` recebe um relatório JSON exportado, reexecuta a comparação a partir dos dados reproduzíveis e verifica a igualdade de todos os campos determinísticos (escore, status, colunas, intervalos, métricas, digests, instruções e contagens da matriz), retornando `reproducible` e eventuais `mismatches`. Relatórios fora do esquema retornam HTTP `422` com `code: "invalid_report"`.

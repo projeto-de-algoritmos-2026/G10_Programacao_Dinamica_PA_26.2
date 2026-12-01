@@ -7,11 +7,17 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, Query, Request
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from backend.analysis.errors import ThreatAlignError
+from backend.analysis.report import (
+    REPORT_SCHEMA_VERSION,
+    export_comparison_report,
+    render_report_markdown,
+    replay_comparison_report,
+)
 from backend.analysis.service import (
     DEFAULT_LIMITS,
     ComparisonLimits,
@@ -71,15 +77,10 @@ def create_app(
     application.state.limits = cfg_limits
     application.state.max_body_bytes = max_body_bytes
 
-    @application.get("/health")
-    async def health() -> dict[str, str]:
-        return {"status": "ok"}
-
-    @application.post("/align")
-    async def align_endpoint(request: Request) -> JSONResponse:
+    async def _read_json_payload(request: Request) -> tuple[Any, JSONResponse | None]:
         # 1) Verificação do tipo de mídia antes de ler/decodificar
         if not _is_json_content_type(request.headers.get("content-type")):
-            return _error_response(
+            return None, _error_response(
                 status_code=415,
                 code="unsupported_media_type",
                 message="O cabeçalho Content-Type deve ser 'application/json'.",
@@ -93,7 +94,7 @@ def create_app(
             except ValueError:
                 declared_len = -1
             if declared_len > max_body_bytes:
-                return _error_response(
+                return None, _error_response(
                     status_code=413,
                     code="body_limit_exceeded",
                     message=(
@@ -108,7 +109,7 @@ def create_app(
         async for chunk in request.stream():
             total_bytes += len(chunk)
             if total_bytes > max_body_bytes:
-                return _error_response(
+                return None, _error_response(
                     status_code=413,
                     code="body_limit_exceeded",
                     message=(
@@ -126,11 +127,22 @@ def create_app(
             decoded = raw_body.decode("utf-8")
             payload = json.loads(decoded)
         except (UnicodeDecodeError, json.JSONDecodeError):
-            return _error_response(
+            return None, _error_response(
                 status_code=400,
                 code="invalid_json",
                 message="Corpo JSON ou codificação UTF-8 inválidos.",
             )
+        return payload, None
+
+    @application.get("/health")
+    async def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @application.post("/align")
+    async def align_endpoint(request: Request) -> JSONResponse:
+        payload, err_response = await _read_json_payload(request)
+        if err_response is not None:
+            return err_response
 
         # 4) Admissão de apenas uma comparação ativa por vez
         if not admission_lock.acquire(blocking=False):
@@ -150,6 +162,81 @@ def create_app(
                 status_code=500,
                 code="internal_error",
                 message="Erro interno inesperado ao processar a comparação.",
+            )
+        finally:
+            admission_lock.release()
+
+    @application.post("/align/report")
+    async def align_report_endpoint(
+        request: Request,
+        report_format: str = Query(default="json", alias="format"),
+    ) -> Response:
+        if report_format not in ("json", "markdown"):
+            return _error_response(
+                status_code=422,
+                code="invalid_request",
+                message="O formato do relatório deve ser 'json' ou 'markdown'.",
+                field="format",
+            )
+
+        payload, err_response = await _read_json_payload(request)
+        if err_response is not None:
+            return err_response
+
+        if not admission_lock.acquire(blocking=False):
+            return _error_response(
+                status_code=503,
+                code="comparison_busy",
+                message="Já existe uma comparação em andamento. Tente novamente em instantes.",
+            )
+
+        try:
+            report = export_comparison_report(payload, limits=cfg_limits)
+            headers = {"X-ThreatAlign-Report-Version": REPORT_SCHEMA_VERSION}
+            if report_format == "markdown":
+                md = render_report_markdown(report)
+                headers["Content-Disposition"] = 'attachment; filename="threatalign-report.md"'
+                return PlainTextResponse(
+                    status_code=200,
+                    content=md,
+                    media_type="text/markdown; charset=utf-8",
+                    headers=headers,
+                )
+            return JSONResponse(status_code=200, content=report, headers=headers)
+        except ThreatAlignError as exc:
+            return JSONResponse(status_code=exc.http_status, content=exc.to_payload())
+        except Exception:
+            return _error_response(
+                status_code=500,
+                code="internal_error",
+                message="Erro interno inesperado ao gerar o relatório.",
+            )
+        finally:
+            admission_lock.release()
+
+    @application.post("/align/report/replay")
+    async def align_report_replay_endpoint(request: Request) -> JSONResponse:
+        payload, err_response = await _read_json_payload(request)
+        if err_response is not None:
+            return err_response
+
+        if not admission_lock.acquire(blocking=False):
+            return _error_response(
+                status_code=503,
+                code="comparison_busy",
+                message="Já existe uma comparação em andamento. Tente novamente em instantes.",
+            )
+
+        try:
+            verification = replay_comparison_report(payload, limits=cfg_limits)
+            return JSONResponse(status_code=200, content=verification)
+        except ThreatAlignError as exc:
+            return JSONResponse(status_code=exc.http_status, content=exc.to_payload())
+        except Exception:
+            return _error_response(
+                status_code=500,
+                code="internal_error",
+                message="Erro interno inesperado ao reexecutar o relatório.",
             )
         finally:
             admission_lock.release()

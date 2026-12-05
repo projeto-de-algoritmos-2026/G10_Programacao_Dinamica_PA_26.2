@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ThreatAlign — Alinhamento de Instruções Assembly x86-64</title>
+  <title>ThreatAlign — Alinhamento de instruções Assembly</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -13,7 +13,7 @@
         <span class="brand-mark" aria-hidden="true">TA</span>
         <div>
           <h1>ThreatAlign</h1>
-          <p class="subtitle">Comparação estrutural de instruções Intel x86-64 por programação dinâmica</p>
+          <p class="subtitle">Comparação estrutural de instruções Intel x86-64 e GNU AArch64</p>
         </div>
       </div>
       <div class="presets" role="group" aria-label="Exemplos rápidos do contrato">
@@ -52,7 +52,7 @@
             rows="9"
             spellcheck="false"
             aria-label="Instruções do Recorte A"
-            placeholder="Cole instruções Intel x86-64 (uma por linha) ou um array JSON de strings"
+            placeholder="Cole uma instrução por linha ou um array JSON de strings"
           ></textarea>
         </article>
 
@@ -79,13 +79,20 @@
             rows="9"
             spellcheck="false"
             aria-label="Instruções do Recorte B"
-            placeholder="Cole instruções Intel x86-64 (uma por linha) ou um array JSON de strings"
+            placeholder="Cole uma instrução por linha ou um array JSON de strings"
           ></textarea>
         </article>
       </section>
 
       <section class="panel params-panel" aria-label="Parâmetros da comparação">
         <div class="params-grid">
+          <label class="field" for="dialect">
+            <span>Dialeto dos recortes</span>
+            <select id="dialect" name="dialect">
+              <option value="x86-64-intel">Intel x86-64</option>
+              <option value="aarch64-gnu">GNU AArch64</option>
+            </select>
+          </label>
           <label class="field" for="algorithm">
             <span>Algoritmo</span>
             <select id="algorithm" name="algorithm">
@@ -281,6 +288,13 @@
           </label>
         </div>
       </div>
+      <div class="panel-controls">
+        <button id="catalog-open" type="button" class="btn-chip">Abrir catálogo de recortes</button>
+        <label for="catalog-selection">Fixture</label>
+        <select id="catalog-selection" disabled></select>
+        <button id="catalog-add" type="button" class="btn-chip" disabled>Adicionar ao lote</button>
+      </div>
+      <p id="catalog-notice" class="muted" role="status"></p>
       <textarea
         id="batch-input"
         rows="8"
@@ -293,10 +307,26 @@
         Cada célula mostra 2 × correspondências / (n + m); clique para abrir o alinhamento.
       </p>
       <button id="btn-batch-run" type="button" class="btn-primary">Comparar lote</button>
+      <label class="inline-field" for="cluster-threshold">
+        <span>Limiar de distância para agrupamento (opcional)</span>
+        <input id="cluster-threshold" type="number" min="0" max="1" step="any" />
+      </label>
       <p id="batch-notice" class="batch-notice" role="status" aria-live="polite"></p>
+      <div id="batch-clusters" role="status"></div>
       <div class="table-wrap">
         <table id="batch-table" class="batch-table"></table>
       </div>
+    </section>
+    <section class="panel batch-panel" aria-labelledby="control-flow-title">
+      <div class="panel-header">
+        <h2 id="control-flow-title">Fluxo de controle x86-64</h2>
+        <button id="flow-example" type="button" class="btn-chip">Carregar exemplo</button>
+      </div>
+      <label for="flow-input">Função delimitada em JSON</label>
+      <textarea id="flow-input" rows="8" spellcheck="false"></textarea>
+      <button id="flow-run" type="button" class="btn-primary">Gerar grafo</button>
+      <p id="flow-notice" class="muted" role="status"></p>
+      <div id="flow-output"></div>
     </section>
   </main>
 

@@ -1,0 +1,36 @@
+{
+  "dialect": "aarch64-gnu",
+  "license": "MIT",
+  "symbol": "mix_telemetry",
+  "target": "aarch64-linux-musl",
+  "compiler_version": "0.17.1",
+  "compiler_flags": [
+    "-O0",
+    "-g0",
+    "-ffreestanding",
+    "-fno-sanitize=all",
+    "-fno-stack-protector",
+    "-fno-ident",
+    "-c"
+  ],
+  "disassembler": "Capstone 5.0.7",
+  "elf_reader": "pyelftools 0.33",
+  "fixtures": [
+    {
+      "source": "datasets/src/telemetry_v1.c",
+      "source_sha256_lf": "5356f9fec68d62ea488caa4e5a4126f700792d9d885aed8467799b4a01560c6c",
+      "object_sha256": "f7bfeb3f93d53e94ae9cabacd71fdcfaf28f072bba2129cb4545898393e15659",
+      "text_sha256_lf": "527d4a9c673ac124c55648dd23cca769cccda7bfd1dd01ec39cdcf084121a676",
+      "json_sha256_lf": "b522a81c85ebc00356bbd6070b68cc8f567be7e3a5a69210c929d1b35bfb31d5",
+      "instruction_count": 28
+    },
+    {
+      "source": "datasets/src/telemetry_v2.c",
+      "source_sha256_lf": "f678bd04fe59d00e64731f7157bb0ab097664710f677db3ecf8e08dc5dba6a75",
+      "object_sha256": "8153b9014c36b5d8223d1de0d897bf7c3ed3098704d6f063a0a069df5502e99d",
+      "text_sha256_lf": "d1b40a7eda6fac26ac8645cfd7e7edd597ad6affa36e2017192563f1b76e1a47",
+      "json_sha256_lf": "2c7d88a5b5e521e9f3dd7719b37839d6abf2715d279467a34e8226d07f8e6cd8",
+      "instruction_count": 32
+    }
+  ]
+}

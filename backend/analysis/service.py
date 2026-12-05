@@ -21,6 +21,8 @@ from backend.analysis.importer import import_sequence
 from backend.analysis.models import (
     DEFAULT_MAX_INSTRUCTION_BYTES,
     DEFAULT_MAX_INSTRUCTIONS,
+    DIALECT_X86_64_INTEL,
+    SUPPORTED_DIALECTS,
     CanonicalSequence,
     NormalizedInstruction,
 )
@@ -36,7 +38,7 @@ DEFAULT_VISUAL_LAB_MAX_CELLS = (DEFAULT_VISUAL_LAB_MAX_SIDE + 1) ** 2  # 289
 
 _ALLOWED_TOP_KEYS = frozenset({"a", "b", "algorithm", "normalization", "scoring"})
 _REQUIRED_TOP_KEYS = ("a", "b", "algorithm", "normalization")
-_ALLOWED_SIDE_KEYS = frozenset({"format", "content"})
+_ALLOWED_SIDE_KEYS = frozenset({"format", "content", "dialect"})
 _ALLOWED_SCORING_KEYS = frozenset({"match", "mismatch", "gap"})
 _ALLOWED_ALGORITHMS = frozenset({"needleman_wunsch", "smith_waterman"})
 _ALLOWED_NORMALIZATIONS = frozenset({"literal", "operand_types", "opcode"})
@@ -68,7 +70,7 @@ def _is_strict_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _validate_side(side: str, raw: Any) -> tuple[str, Any]:
+def _validate_side(side: str, raw: Any) -> tuple[str, Any, str]:
     if not isinstance(raw, dict):
         raise ThreatAlignError(
             code="invalid_request",
@@ -101,7 +103,22 @@ def _validate_side(side: str, raw: Any) -> tuple[str, Any]:
             message="Formato deve ser 'text' ou 'json'.",
             field=f"{side}.format",
         )
-    return fmt, raw["content"]
+    dialect = raw.get("dialect", DIALECT_X86_64_INTEL)
+    if dialect not in SUPPORTED_DIALECTS:
+        raise ThreatAlignError(
+            code="unsupported_dialect", message="Dialeto de instruções não suportado.", field=f"{side}.dialect",
+        )
+    return fmt, raw["content"], dialect
+
+
+def _ensure_same_dialect(left: str, right: str, field: str) -> None:
+    if left != right:
+        raise ThreatAlignError(
+            code="mixed_architectures",
+            message="A comparação exige recortes da mesma arquitetura.",
+            field=field,
+            details={"expected": left, "received": right},
+        )
 
 
 def _validate_scoring(raw: Any) -> ScoringConfig:
@@ -216,7 +233,7 @@ def _compute_metrics(result: AlignmentResult, n: int, m: int) -> dict[str, Any]:
 
 def _validate_request_envelope(
     payload: Any,
-) -> tuple[str, Any, str, Any, str, str, ScoringConfig]:
+) -> tuple[tuple[str, Any, str], tuple[str, Any, str], str, str, ScoringConfig]:
     if not isinstance(payload, dict):
         raise ThreatAlignError(
             code="invalid_request",
@@ -240,8 +257,9 @@ def _validate_request_envelope(
                 field=required,
             )
 
-    fmt_a, content_a = _validate_side("a", payload["a"])
-    fmt_b, content_b = _validate_side("b", payload["b"])
+    side_a = _validate_side("a", payload["a"])
+    side_b = _validate_side("b", payload["b"])
+    _ensure_same_dialect(side_a[2], side_b[2], "b.dialect")
 
     algorithm = payload["algorithm"]
     if not isinstance(algorithm, str) or algorithm not in _ALLOWED_ALGORITHMS:
@@ -264,7 +282,7 @@ def _validate_request_envelope(
         if "scoring" in payload
         else DEFAULT_SCORING
     )
-    return fmt_a, content_a, fmt_b, content_b, algorithm, normalization, scoring
+    return side_a, side_b, algorithm, normalization, scoring
 
 
 def _enforce_cell_limit(n: int, m: int, max_cells: int) -> None:
@@ -421,6 +439,7 @@ def compare_canonical_sequences(
         )
 
     # Verificação do teto de células ANTES da normalização e alocação da matriz.
+    _ensure_same_dialect(seq_a.dialect, seq_b.dialect, "b.dialect")
     _enforce_cell_limit(seq_a.length, seq_b.length, cfg_limits.max_cells)
 
     norm_a = normalize_sequence(seq_a, normalization, side="a")  # type: ignore[arg-type]
@@ -456,10 +475,8 @@ def compare_sequences(
     """Executa o fluxo completo de comparação seguindo o contrato TA-01."""
     cfg_limits = DEFAULT_LIMITS if limits is None else limits
     (
-        fmt_a,
-        content_a,
-        fmt_b,
-        content_b,
+        (fmt_a, content_a, dialect_a),
+        (fmt_b, content_b, dialect_b),
         algorithm,
         normalization,
         scoring,
@@ -469,6 +486,7 @@ def compare_sequences(
         side="a",
         fmt=fmt_a,  # type: ignore[arg-type]
         content=content_a,
+        dialect=dialect_a,
         max_instructions=cfg_limits.max_instructions,
         max_instruction_bytes=cfg_limits.max_instruction_bytes,
     )
@@ -476,6 +494,7 @@ def compare_sequences(
         side="b",
         fmt=fmt_b,  # type: ignore[arg-type]
         content=content_b,
+        dialect=dialect_b,
         max_instructions=cfg_limits.max_instructions,
         max_instruction_bytes=cfg_limits.max_instruction_bytes,
     )
@@ -500,10 +519,8 @@ def compare_sequences_with_trace(
     cfg_limits = DEFAULT_LIMITS if limits is None else limits
     cfg_visual = DEFAULT_VISUAL_LAB_LIMITS if visual_limits is None else visual_limits
     (
-        fmt_a,
-        content_a,
-        fmt_b,
-        content_b,
+        (fmt_a, content_a, dialect_a),
+        (fmt_b, content_b, dialect_b),
         algorithm,
         normalization,
         scoring,
@@ -516,6 +533,7 @@ def compare_sequences_with_trace(
         side="a",
         fmt=fmt_a,  # type: ignore[arg-type]
         content=content_a,
+        dialect=dialect_a,
         max_instructions=cfg_limits.max_instructions,
         max_instruction_bytes=max_instruction_bytes,
     )
@@ -523,6 +541,7 @@ def compare_sequences_with_trace(
         side="b",
         fmt=fmt_b,  # type: ignore[arg-type]
         content=content_b,
+        dialect=dialect_b,
         max_instructions=cfg_limits.max_instructions,
         max_instruction_bytes=max_instruction_bytes,
     )

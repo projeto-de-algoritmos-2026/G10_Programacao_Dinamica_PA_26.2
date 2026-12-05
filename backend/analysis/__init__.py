@@ -1,5 +1,10 @@
 """Camada de análise: importação textual/JSON e normalização de instruções."""
 
+from backend.analysis.batch import (
+    DEFAULT_BATCH_LIMITS,
+    BatchLimits,
+    compare_batch,
+)
 from backend.analysis.errors import (
     ThreatAlignError,
 )
@@ -60,6 +65,9 @@ from backend.analysis.service import (
 )
 
 __all__ = [
+    "DEFAULT_BATCH_LIMITS",
+    "BatchLimits",
+    "compare_batch",
     "ALGORITHM_VERSION",
     "ALLOWED_PREFIXES",
     "CONTRACT_VERSION",

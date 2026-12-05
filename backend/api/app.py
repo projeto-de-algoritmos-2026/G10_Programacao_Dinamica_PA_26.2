@@ -11,6 +11,7 @@ from fastapi import FastAPI, Query, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from backend.analysis.batch import DEFAULT_BATCH_LIMITS, BatchLimits, compare_batch
 from backend.analysis.errors import ThreatAlignError
 from backend.analysis.pe_adapter import (
     DEFAULT_PE_LIMITS,
@@ -75,6 +76,7 @@ def create_app(
     limits: ComparisonLimits | None = None,
     visual_limits: VisualLabLimits | None = None,
     pe_limits: PEWorkerLimits | None = None,
+    batch_limits: BatchLimits | None = None,
     max_body_bytes: int = DEFAULT_MAX_BODY_BYTES,
     frontend_dir: Path | None = DEFAULT_FRONTEND_DIR,
 ) -> FastAPI:
@@ -84,6 +86,7 @@ def create_app(
         DEFAULT_VISUAL_LAB_LIMITS if visual_limits is None else visual_limits
     )
     cfg_pe_limits = DEFAULT_PE_LIMITS if pe_limits is None else pe_limits
+    cfg_batch_limits = DEFAULT_BATCH_LIMITS if batch_limits is None else batch_limits
     admission_lock = threading.Lock()
     max_report_bytes = max_body_bytes * REPORT_BODY_FACTOR
 
@@ -96,6 +99,7 @@ def create_app(
     application.state.limits = cfg_limits
     application.state.visual_limits = cfg_visual_limits
     application.state.pe_limits = cfg_pe_limits
+    application.state.batch_limits = cfg_batch_limits
     application.state.max_body_bytes = max_body_bytes
 
     async def _read_json_payload(
@@ -185,6 +189,33 @@ def create_app(
                 status_code=500,
                 code="internal_error",
                 message="Erro interno inesperado ao processar a comparação.",
+            )
+        finally:
+            admission_lock.release()
+
+    @application.post("/align/batch")
+    async def align_batch_endpoint(request: Request) -> JSONResponse:
+        payload, err_response = await _read_json_payload(request)
+        if err_response is not None:
+            return err_response
+
+        if not admission_lock.acquire(blocking=False):
+            return _error_response(
+                status_code=503,
+                code="comparison_busy",
+                message="Já existe uma comparação em andamento. Tente novamente em instantes.",
+            )
+
+        try:
+            result = compare_batch(payload, limits=cfg_limits, batch_limits=cfg_batch_limits)
+            return JSONResponse(status_code=200, content=result)
+        except ThreatAlignError as exc:
+            return JSONResponse(status_code=exc.http_status, content=exc.to_payload())
+        except Exception:
+            return _error_response(
+                status_code=500,
+                code="internal_error",
+                message="Erro interno inesperado ao comparar o lote.",
             )
         finally:
             admission_lock.release()

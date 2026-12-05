@@ -8,6 +8,7 @@ from typing import Literal
 AlgorithmName = Literal["needleman_wunsch", "smith_waterman"]
 AlignmentStatus = Literal["aligned", "no_positive_alignment"]
 ColumnOperation = Literal["match", "substitution", "gap"]
+TracebackDirection = Literal["diagonal", "up", "left"]
 
 MATCH_MIN = 1
 MATCH_MAX = 100
@@ -89,3 +90,31 @@ class AlignmentResult:
     interval_b: AlignmentInterval | None
     cells_evaluated: int
     cells_allocated: int
+
+
+@dataclass(frozen=True, slots=True)
+class TracebackStep:
+    """Passo individual do traceback na matriz de programação dinâmica."""
+
+    step: int
+    from_cell: tuple[int, int]
+    to_cell: tuple[int, int]
+    direction: TracebackDirection
+    operation: ColumnOperation
+    a_index: int | None
+    b_index: int | None
+    cell_score: int
+    prev_score: int
+    delta: int
+
+
+@dataclass(frozen=True, slots=True)
+class AlignmentTrace:
+    """Resultado do núcleo acompanhado da matriz DP e dos passos do traceback."""
+
+    result: AlignmentResult
+    matrix: tuple[tuple[int, ...], ...]
+    start_cell: tuple[int, int] | None
+    stop_cell: tuple[int, int] | None
+    path_cells: tuple[tuple[int, int], ...]
+    traceback_steps: tuple[TracebackStep, ...]

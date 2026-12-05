@@ -111,14 +111,8 @@ def build_comparison_report(
         },
         "reproduction": {
             "request": {
-                "a": {
-                    "format": request_payload["a"]["format"],
-                    "content": copy.deepcopy(request_payload["a"]["content"]),
-                },
-                "b": {
-                    "format": request_payload["b"]["format"],
-                    "content": copy.deepcopy(request_payload["b"]["content"]),
-                },
+                "a": copy.deepcopy(request_payload["a"]),
+                "b": copy.deepcopy(request_payload["b"]),
                 "algorithm": comparison_result["algorithm"],
                 "normalization": comparison_result["normalization"],
                 "scoring": copy.deepcopy(comparison_result["scoring"]),
@@ -202,6 +196,8 @@ def _extract_replay_request(report: dict[str, Any]) -> dict[str, Any]:
                 field=f"inputs.{side}.instructions",
             )
         reconstructed_sides[side] = {"format": "json", "content": originals}
+        if "dialect" in side_data:
+            reconstructed_sides[side]["dialect"] = side_data["dialect"]
 
     replay_req: dict[str, Any] = {
         "a": reconstructed_sides["a"],

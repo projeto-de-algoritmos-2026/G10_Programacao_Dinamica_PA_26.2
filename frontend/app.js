@@ -65,6 +65,18 @@ const el = {
   btnBatchRun: document.getElementById("btn-batch-run"),
   batchNotice: document.getElementById("batch-notice"),
   batchTable: document.getElementById("batch-table"),
+  batchClusters: document.getElementById("batch-clusters"),
+  clusterThreshold: document.getElementById("cluster-threshold"),
+  catalogOpen: document.getElementById("catalog-open"),
+  catalogSelection: document.getElementById("catalog-selection"),
+  catalogAdd: document.getElementById("catalog-add"),
+  catalogNotice: document.getElementById("catalog-notice"),
+  dialect: document.getElementById("dialect"),
+  flowExample: document.getElementById("flow-example"),
+  flowInput: document.getElementById("flow-input"),
+  flowRun: document.getElementById("flow-run"),
+  flowNotice: document.getElementById("flow-notice"),
+  flowOutput: document.getElementById("flow-output"),
   form: document.getElementById("compare-form"),
   formatA: document.getElementById("format-a"),
   formatB: document.getElementById("format-b"),
@@ -366,6 +378,7 @@ function applyPreset(name) {
     return;
   }
   el.formatA.value = preset.formatA;
+  el.dialect.value = "x86-64-intel";
   el.contentA.value = preset.contentA;
   el.formatB.value = preset.formatB;
   el.contentB.value = preset.contentB;
@@ -651,6 +664,9 @@ async function handleSubmit(event) {
       b: buildSidePayload("b", el.formatB.value, el.contentB.value),
       ...readParameters(),
     };
+    if (el.dialect.value === "aarch64-gnu") {
+      payload.a.dialect = payload.b.dialect = el.dialect.value;
+    }
   } catch (clientErr) {
     showError(clientErr);
     return;
@@ -695,6 +711,7 @@ function openPair(request, pair) {
       sequence.format === "text" ? sequence.content : JSON.stringify(sequence.content, null, 2);
   }
   // Parâmetros do lote exibido, mesmo que o formulário tenha mudado depois.
+  el.dialect.value = request.sequences[pair.a].dialect || "x86-64-intel";
   el.algorithm.value = request.algorithm;
   el.normalization.value = request.normalization;
   el.scoreMatch.value = String(request.scoring.match);
@@ -745,6 +762,19 @@ function renderBatch(request, data) {
   el.batchNotice.textContent =
     `${data.pairs.length} par(es) · ${data.total_cells} células · ` +
     `${data.algorithm} · ${data.normalization}`;
+  if (data.clustering?.status === "clustered") {
+    const heading = document.createElement("p");
+    heading.textContent = `Ligação média · limiar ${data.clustering.threshold} · ${data.normalization}`;
+    const groups = document.createElement("ol");
+    for (const group of data.clustering.groups) {
+      const item = document.createElement("li");
+      item.textContent = group.join(", ");
+      groups.appendChild(item);
+    }
+    el.batchClusters.replaceChildren(heading, groups);
+  } else if (data.clustering?.status === "missing_similarity") {
+    el.batchClusters.textContent = `Similaridade indisponível para ${data.clustering.pair.join(" × ")}.`;
+  }
 }
 
 async function runBatch() {
@@ -752,6 +782,7 @@ async function runBatch() {
     return;
   }
   el.batchTable.replaceChildren();
+  el.batchClusters.replaceChildren();
 
   let request;
   try {
@@ -762,6 +793,13 @@ async function runBatch() {
       throw { message: "O lote deve ser um array JSON de objetos com label, format e content." };
     }
     request = { sequences, ...readParameters() };
+    if (el.clusterThreshold.validity?.badInput || el.clusterThreshold.value !== "") {
+      const threshold = Number(el.clusterThreshold.value);
+      if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1 || el.clusterThreshold.validity?.badInput) {
+        throw { message: "O limiar de distância deve estar entre 0 e 1." };
+      }
+      request.cluster_threshold = threshold;
+    }
   } catch (clientErr) {
     el.batchNotice.textContent = clientErr.message;
     return;
@@ -804,6 +842,7 @@ async function loadBatchFiles() {
           label: file.name,
           format,
           content: format === "json" ? JSON.parse(text) : text,
+          ...(el.dialect.value === "aarch64-gnu" ? { dialect: el.dialect.value } : {}),
         };
       })
     );
@@ -813,6 +852,149 @@ async function loadBatchFiles() {
     el.batchNotice.textContent = "Um dos arquivos .json não contém JSON válido.";
   }
   el.batchFiles.value = "";
+}
+
+let catalogFixtures = [];
+
+function announceCatalogFixture() {
+  const fixture = catalogFixtures.find((item) => item.id === el.catalogSelection.value);
+  if (fixture) {
+    const origin = fixture.origin.c_source_path || fixture.origin.reference;
+    el.catalogNotice.textContent = `${origin} · licença ${fixture.license} · ${fixture.instruction_count} instruções`;
+  }
+}
+
+async function openCatalog() {
+  el.catalogOpen.disabled = true;
+  try {
+    const response = await fetch("/catalog");
+    const body = await response.json();
+    if (!response.ok) {
+      throw new Error(body.error.message);
+    }
+    catalogFixtures = body.fixtures;
+    const options = catalogFixtures.map((fixture) => {
+      const option = document.createElement("option");
+      option.value = fixture.id;
+      option.textContent = fixture.title;
+      return option;
+    });
+    el.catalogSelection.replaceChildren(...options);
+    el.catalogSelection.disabled = el.catalogAdd.disabled = options.length === 0;
+    announceCatalogFixture();
+  } catch (error) {
+    el.catalogNotice.textContent = error.message;
+  } finally {
+    el.catalogOpen.disabled = false;
+  }
+}
+
+async function addCatalogFixture() {
+  const id = el.catalogSelection.value;
+  if (!id) {
+    return;
+  }
+  el.catalogAdd.disabled = true;
+  try {
+    const response = await fetch(`/catalog/${encodeURIComponent(id)}`);
+    const fixture = await response.json();
+    if (!response.ok) {
+      throw new Error(fixture.error.message);
+    }
+    const sequences = el.batchInput.value.trim() ? JSON.parse(el.batchInput.value) : [];
+    if (!Array.isArray(sequences) || sequences.length >= 8 || sequences.some((item) => item?.label === id)) {
+      throw new Error("Use um lote de até oito recortes com rótulos únicos.");
+    }
+    sequences.push({ label: id, format: fixture.format, content: fixture.content, dialect: fixture.dialect });
+    el.batchInput.value = JSON.stringify(sequences, null, 2);
+    el.batchNotice.textContent = `Recorte ${id} adicionado ao lote.`;
+  } catch (error) {
+    el.batchNotice.textContent = error.message;
+  } finally {
+    el.catalogAdd.disabled = false;
+  }
+}
+
+const FLOW_EDGE_NAMES = {
+  branch: "desvio", fallthrough: "continuidade", external: "destino externo",
+  indirect: "destino indireto", return: "retorno",
+};
+
+function renderFlow(graph) {
+  const list = document.createElement("ol");
+  const canvas = document.createElement("canvas");
+  canvas.width = 380;
+  canvas.height = graph.blocks.length * 70 + 20;
+  canvas.className = "flow-graph";
+  canvas.setAttribute("aria-hidden", "true");
+  const context = canvas.getContext("2d");
+  const positions = new Map(graph.blocks.map((block, index) => [block.start, 35 + index * 70]));
+  if (context) {
+    context.strokeStyle = "#64748b";
+    context.fillStyle = "#64748b";
+    for (const [index, edge] of graph.edges.entries()) {
+      const targetY = positions.get(edge.target);
+      if (targetY === undefined) {
+        continue;
+      }
+      const sourceY = positions.get(edge.source) + 7;
+      const lane = 280 + (index % 6) * 14;
+      context.setLineDash(edge.kind === "fallthrough" ? [4, 4] : []);
+      context.beginPath();
+      context.moveTo(245, sourceY);
+      context.lineTo(lane, sourceY);
+      context.lineTo(lane, targetY - 7);
+      context.lineTo(245, targetY - 7);
+      context.stroke();
+      context.beginPath();
+      context.moveTo(245, targetY - 7);
+      context.lineTo(253, targetY - 11);
+      context.lineTo(253, targetY - 3);
+      context.fill();
+    }
+  }
+  for (const block of graph.blocks) {
+    if (context) {
+      const y = positions.get(block.start);
+      context.fillStyle = "#1e3a5f";
+      context.fillRect(20, y - 19, 225, 38);
+      context.fillStyle = "#fff";
+      context.font = "15px monospace";
+      context.fillText(block.start, 32, y + 5);
+    }
+    const item = document.createElement("li");
+    const title = document.createElement("strong");
+    title.textContent = `${block.start} – ${block.end}`;
+    const instructions = document.createElement("pre");
+    instructions.textContent = block.instructions.map((entry) => `${entry.address}  ${entry.instruction}`).join("\n");
+    const outgoing = document.createElement("p");
+    outgoing.textContent = graph.edges.filter((edge) => edge.source === block.start)
+      .map((edge) => [FLOW_EDGE_NAMES[edge.kind], edge.target].filter(Boolean).join(" → ")).join(" · ");
+    item.append(title, instructions, outgoing);
+    list.appendChild(item);
+  }
+  el.flowOutput.replaceChildren(canvas, list);
+  el.flowNotice.textContent = `${graph.blocks.length} blocos · ${graph.edges.length} arestas`;
+}
+
+async function runFlow() {
+  el.flowRun.disabled = true;
+  el.flowOutput.replaceChildren();
+  try {
+    const payload = JSON.parse(el.flowInput.value);
+    const response = await fetch("/inspect/control-flow", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+    });
+    const body = await response.json();
+    if (!response.ok) {
+      throw new Error(body.error.message);
+    }
+    renderFlow(body);
+  } catch (error) {
+    el.flowNotice.textContent = error.message;
+  } finally {
+    el.flowRun.disabled = false;
+  }
 }
 
 async function handleExportReport(format) {
@@ -943,6 +1125,22 @@ attachFileLoader(el.fileB, el.formatB, el.contentB);
 el.form.addEventListener("submit", handleSubmit);
 el.btnBatchRun.addEventListener("click", runBatch);
 el.batchFiles.addEventListener("change", loadBatchFiles);
+el.catalogOpen.addEventListener("click", openCatalog);
+el.catalogSelection.addEventListener("change", announceCatalogFixture);
+el.catalogAdd.addEventListener("click", addCatalogFixture);
+el.flowRun.addEventListener("click", runFlow);
+el.flowExample.addEventListener("click", async () => {
+  try {
+    const response = await fetch("/examples/flow.json");
+    if (!response.ok) {
+      throw new Error("Exemplo de fluxo indisponível.");
+    }
+    el.flowInput.value = JSON.stringify(await response.json(), null, 2);
+    el.flowNotice.textContent = "";
+  } catch (error) {
+    el.flowNotice.textContent = error.message;
+  }
+});
 el.btnBatchExample.addEventListener("click", () => {
   el.batchInput.value = JSON.stringify(BATCH_EXAMPLE, null, 2);
 });

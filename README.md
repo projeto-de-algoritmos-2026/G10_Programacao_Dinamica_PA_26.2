@@ -45,6 +45,7 @@ A demonstração usa texto e JSON. A [TA-07](docs/poc-elf.md) reproduziu a extra
 | [Prova de conceito ELF](docs/poc-elf.md) | Procedimento, evidências e decisão sobre a integração |
 | [Resultados](docs/resultados.md) | Corretude, desempenho e experimentos com o corpus |
 | [Demonstração](docs/demonstracao.md) | Roteiro de cinco minutos e verificações no navegador |
+| [Integrações e análise exploratória](docs/integracoes.md) | Catálogo, agrupamento, Ghidra, AArch64 e grafo de fluxo de controle |
 | [Issues](https://github.com/projeto-de-algoritmos-2026/G10_Programacao_Dinamica_PA_26.2/issues) | Trabalho planejado e prioridades |
 
 ## Licença

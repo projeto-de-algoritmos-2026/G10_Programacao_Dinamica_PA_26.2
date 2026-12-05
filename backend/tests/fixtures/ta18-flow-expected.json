@@ -1,0 +1,10 @@
+{
+  "blocks": [["0x100", "0x104"], ["0x104", "0x108"], ["0x108", "0x10d"], ["0x10d", "0x10e"]],
+  "edges": [
+    {"source": "0x100", "target": "0x108", "kind": "branch"},
+    {"source": "0x100", "target": "0x104", "kind": "fallthrough"},
+    {"source": "0x104", "target": "0x10d", "kind": "branch"},
+    {"source": "0x108", "target": "0x10d", "kind": "fallthrough"},
+    {"source": "0x10d", "target": null, "kind": "return"}
+  ]
+}

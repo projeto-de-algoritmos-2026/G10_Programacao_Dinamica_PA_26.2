@@ -1,0 +1,14 @@
+{
+  "ghidra_version": "12.2",
+  "jdk_version": "25.0.5.1+2",
+  "language": "x86:LE:64:default",
+  "symbol": "linear_fold_v1",
+  "region": ["0x401000", "0x401034"],
+  "instruction_count": 19,
+  "license": "MIT",
+  "source": "experiments/elf-poc/src/linear_fold_v1.c",
+  "artifact": "experiments/elf-poc/samples/linear_fold_v1.elf.bin",
+  "artifact_sha256": "6709a823f983841507a17b23b8885593fca5659842e3fdbabffbf0a545c710e2",
+  "canonical_sha256": "244fbb08ac17ea42add232faa6a7bc4a752d2a9dd3132ab6d6e7a36357803533",
+  "reference": "experiments/elf-poc/results.json"
+}

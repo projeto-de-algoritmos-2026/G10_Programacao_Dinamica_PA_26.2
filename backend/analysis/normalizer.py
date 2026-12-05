@@ -1,4 +1,4 @@
-"""Normalização de instruções x86-64 Intel nos modos literal, operand_types e opcode."""
+"""Normalização de instruções nos modos literal, operand_types e opcode."""
 
 from __future__ import annotations
 
@@ -6,6 +6,8 @@ import re
 
 from backend.analysis.errors import ThreatAlignError
 from backend.analysis.models import (
+    DIALECT_AARCH64_GNU,
+    DIALECT_X86_64_INTEL,
     CanonicalInstruction,
     CanonicalSequence,
     NormalizationMode,
@@ -51,6 +53,9 @@ _MEM_RE = re.compile(
     re.IGNORECASE,
 )
 _WS_COLLAPSE_RE = re.compile(r"[ \t]+")
+_AARCH64_REG = re.compile(r"(?:[WX](?:[12]?[0-9]|30)|W?SP|[WX]ZR)")
+_AARCH64_MEM = re.compile(r"\[([^\[\]]+)\]!?")
+_AARCH64_SHIFT = re.compile(r"(?:LSL|LSR|ASR|ROR)[ \t]+(#.+)")
 
 
 def _ascii_upper(text: str) -> str:
@@ -58,10 +63,21 @@ def _ascii_upper(text: str) -> str:
     return "".join(ch.upper() if "a" <= ch <= "z" else ch for ch in text)
 
 
-def classify_operand(operand: str) -> OperandType | None:
+def classify_operand(operand: str, dialect: str = DIALECT_X86_64_INTEL) -> OperandType | None:
     """Classifica um operando em REG, IMM ou MEM; retorna None se não suportado."""
     cleaned = operand.strip(" \t")
     upper = _ascii_upper(cleaned)
+    if dialect == DIALECT_AARCH64_GNU:
+        if _AARCH64_REG.fullmatch(upper):
+            return "REG"
+        shift = _AARCH64_SHIFT.fullmatch(upper)
+        immediate = shift[1] if shift else cleaned
+        if _IMM_RE.fullmatch(immediate.removeprefix("#")):
+            return "IMM"
+        memory = _AARCH64_MEM.fullmatch(upper)
+        if memory and _AARCH64_REG.fullmatch(memory[1].split(",", 1)[0].strip()):
+            return "MEM"
+        return None
 
     if upper in REGISTERS:
         return "REG"
@@ -92,6 +108,7 @@ def normalize_instruction(
     mode: NormalizationMode,
     *,
     field: str,
+    dialect: str = DIALECT_X86_64_INTEL,
 ) -> NormalizedInstruction:
     """Converte uma instrução canônica em token conforme o modo escolhido."""
     if mode == "literal":
@@ -118,7 +135,7 @@ def normalize_instruction(
     if mode == "operand_types":
         types: list[OperandType] = []
         for op_idx, op in enumerate(inst.operands):
-            op_type = classify_operand(op)
+            op_type = classify_operand(op, dialect)
             if op_type is None:
                 raise ThreatAlignError(
                     code="unsupported_operand",
@@ -159,6 +176,6 @@ def normalize_sequence(
     """Normaliza todas as instruções de uma sequência canônica."""
     field_name = f"{side}.content"
     return tuple(
-        normalize_instruction(inst, mode, field=field_name)
+        normalize_instruction(inst, mode, field=field_name, dialect=sequence.dialect)
         for inst in sequence.instructions
     )

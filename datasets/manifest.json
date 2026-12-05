@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "issue": "TA-10 (#10)",
   "protocol_reference": "ThreatAlign-Plano.md §4 (Experimentos de utilidade)",
   "pre_registration_note": "Origens, recortes de seção/símbolo, comandos de compilação/desmontagem, parâmetros fixos de pontuação e pares experimentais definidos antes da medição pelo serviço backend.analysis.service.compare_sequences.",
@@ -38,6 +38,7 @@
   "fixtures": [
     {
       "id": "telemetry_v1_o0",
+      "license": "MIT",
       "category": "compiled_c",
       "title": "Rotina mix_telemetry v1 compilada com -O0",
       "dialect": "x86-64-intel",
@@ -84,6 +85,7 @@
     },
     {
       "id": "telemetry_v1_o2",
+      "license": "MIT",
       "category": "compiled_c",
       "title": "Rotina mix_telemetry v1 compilada com -O2",
       "dialect": "x86-64-intel",
@@ -130,6 +132,7 @@
     },
     {
       "id": "telemetry_v2_o0",
+      "license": "MIT",
       "category": "compiled_c",
       "title": "Rotina mix_telemetry v2 (aparentada à v1) compilada com -O0",
       "dialect": "x86-64-intel",
@@ -176,6 +179,7 @@
     },
     {
       "id": "telemetry_v2_o2",
+      "license": "MIT",
       "category": "compiled_c",
       "title": "Rotina mix_telemetry v2 (aparentada à v1) compilada com -O2",
       "dialect": "x86-64-intel",
@@ -222,6 +226,7 @@
     },
     {
       "id": "sensor_scale_control_o0",
+      "license": "MIT",
       "category": "compiled_c",
       "title": "Rotina scale_sensor_reading (controle não relacionado) compilada com -O0",
       "dialect": "x86-64-intel",
@@ -268,6 +273,7 @@
     },
     {
       "id": "sensor_scale_control_o2",
+      "license": "MIT",
       "category": "compiled_c",
       "title": "Rotina scale_sensor_reading (controle não relacionado) compilada com -O2",
       "dialect": "x86-64-intel",
@@ -314,6 +320,7 @@
     },
     {
       "id": "synthetic_prologue_base",
+      "license": "MIT",
       "category": "synthetic",
       "title": "Recorte sintético base de 6 instruções (proposta §3.3 e contrato TA-01)",
       "dialect": "x86-64-intel",
@@ -354,6 +361,7 @@
     },
     {
       "id": "synthetic_prologue_nop",
+      "license": "MIT",
       "category": "synthetic",
       "title": "Recorte sintético com inserção de NOP (7 instruções, proposta §3.3 e contrato TA-01)",
       "dialect": "x86-64-intel",
@@ -395,6 +403,7 @@
     },
     {
       "id": "synthetic_flank_a",
+      "license": "MIT",
       "category": "synthetic",
       "title": "Recorte sintético A com apenas ADD em comum ([PUSH, ADD, RET], plano §4 e RF-04)",
       "dialect": "x86-64-intel",
@@ -432,6 +441,7 @@
     },
     {
       "id": "synthetic_flank_b",
+      "license": "MIT",
       "category": "synthetic",
       "title": "Recorte sintético B com apenas ADD em comum ([NOP, ADD, MOV], plano §4 e RF-04)",
       "dialect": "x86-64-intel",

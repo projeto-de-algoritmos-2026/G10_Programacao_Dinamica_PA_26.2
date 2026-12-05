@@ -14,28 +14,18 @@ from backend.algorithms.types import (
     AlignmentColumn,
     AlignmentInterval,
     AlignmentResult,
+    AlignmentTrace,
     ScoringConfig,
+    TracebackDirection,
+    TracebackStep,
 )
 
 
-def align_local(
+def _fill_local_matrix(
     seq_a: Sequence[str],
     seq_b: Sequence[str],
-    scoring: ScoringConfig | None = None,
-) -> AlignmentResult:
-    """Executa Smith–Waterman iterativo com matriz completa e traceback.
-
-    Args:
-        seq_a: Sequência ordenada de tokens do recorte A (comprimento n).
-        seq_b: Sequência ordenada de tokens do recorte B (comprimento m).
-        scoring: Parâmetros de pontuação; usa (+2, -1, -2) quando omitido.
-
-    Returns:
-        AlignmentResult com escore ótimo local, status ``aligned`` ou
-        ``no_positive_alignment``, colunas, intervalos semiabertos [start, end)
-        (ou None quando não há alinhamento positivo) e contagens de células.
-    """
-    cfg = DEFAULT_SCORING if scoring is None else scoring
+    cfg: ScoringConfig,
+) -> tuple[list[list[int]], int, int, int]:
     n = len(seq_a)
     m = len(seq_b)
     gap = cfg.gap
@@ -74,6 +64,35 @@ def align_local(
                 max_score = best
                 max_i = i
                 max_j = j
+
+    return dp, max_score, max_i, max_j
+
+
+def align_local(
+    seq_a: Sequence[str],
+    seq_b: Sequence[str],
+    scoring: ScoringConfig | None = None,
+) -> AlignmentResult:
+    """Executa Smith–Waterman iterativo com matriz completa e traceback.
+
+    Args:
+        seq_a: Sequência ordenada de tokens do recorte A (comprimento n).
+        seq_b: Sequência ordenada de tokens do recorte B (comprimento m).
+        scoring: Parâmetros de pontuação; usa (+2, -1, -2) quando omitido.
+
+    Returns:
+        AlignmentResult com escore ótimo local, status ``aligned`` ou
+        ``no_positive_alignment``, colunas, intervalos semiabertos [start, end)
+        (ou None quando não há alinhamento positivo) e contagens de células.
+    """
+    cfg = DEFAULT_SCORING if scoring is None else scoring
+    n = len(seq_a)
+    m = len(seq_b)
+    gap = cfg.gap
+    match = cfg.match
+    mismatch = cfg.mismatch
+
+    dp, max_score, max_i, max_j = _fill_local_matrix(seq_a, seq_b, cfg)
 
     if max_score == 0:
         return AlignmentResult(
@@ -138,4 +157,116 @@ def align_local(
         interval_b=AlignmentInterval(start=j, end=max_j),
         cells_evaluated=n * m,
         cells_allocated=(n + 1) * (m + 1),
+    )
+
+
+def align_local_with_trace(
+    seq_a: Sequence[str],
+    seq_b: Sequence[str],
+    scoring: ScoringConfig | None = None,
+) -> AlignmentTrace:
+    """Executa Smith–Waterman retornando também a matriz DP e os passos do traceback."""
+    cfg = DEFAULT_SCORING if scoring is None else scoring
+    n = len(seq_a)
+    m = len(seq_b)
+    gap = cfg.gap
+    match = cfg.match
+    mismatch = cfg.mismatch
+
+    dp, max_score, max_i, max_j = _fill_local_matrix(seq_a, seq_b, cfg)
+    matrix_tuple = tuple(tuple(row) for row in dp)
+
+    if max_score == 0:
+        result = AlignmentResult(
+            algorithm="smith_waterman",
+            status="no_positive_alignment",
+            score=0,
+            columns=(),
+            interval_a=None,
+            interval_b=None,
+            cells_evaluated=n * m,
+            cells_allocated=(n + 1) * (m + 1),
+        )
+        return AlignmentTrace(
+            result=result,
+            matrix=matrix_tuple,
+            start_cell=None,
+            stop_cell=None,
+            path_cells=(),
+            traceback_steps=(),
+        )
+
+    columns_rev: list[AlignmentColumn] = []
+    steps: list[TracebackStep] = []
+    path_cells: list[tuple[int, int]] = [(max_i, max_j)]
+    i = max_i
+    j = max_j
+    step_num = 0
+
+    while i > 0 and j > 0 and dp[i][j] > 0:
+        from_cell = (i, j)
+        current = dp[i][j]
+        is_match = seq_a[i - 1] == seq_b[j - 1]
+        sub = match if is_match else mismatch
+        direction: TracebackDirection
+
+        if current == dp[i - 1][j - 1] + sub:
+            direction = "diagonal"
+            col = AlignmentColumn(
+                operation="match" if is_match else "substitution",
+                a_index=i - 1,
+                b_index=j - 1,
+            )
+            delta = sub
+            i -= 1
+            j -= 1
+        elif current == dp[i - 1][j] + gap:
+            direction = "up"
+            col = AlignmentColumn(operation="gap", a_index=i - 1, b_index=None)
+            delta = gap
+            i -= 1
+        else:
+            direction = "left"
+            col = AlignmentColumn(operation="gap", a_index=None, b_index=j - 1)
+            delta = gap
+            j -= 1
+
+        step_num += 1
+        to_cell = (i, j)
+        path_cells.append(to_cell)
+        columns_rev.append(col)
+        steps.append(
+            TracebackStep(
+                step=step_num,
+                from_cell=from_cell,
+                to_cell=to_cell,
+                direction=direction,
+                operation=col.operation,
+                a_index=col.a_index,
+                b_index=col.b_index,
+                cell_score=current,
+                prev_score=dp[i][j],
+                delta=delta,
+            )
+        )
+
+    columns_rev.reverse()
+    result = AlignmentResult(
+        algorithm="smith_waterman",
+        status="aligned",
+        score=max_score,
+        columns=tuple(columns_rev),
+        interval_a=AlignmentInterval(start=i, end=max_i),
+        interval_b=AlignmentInterval(start=j, end=max_j),
+        cells_evaluated=n * m,
+        cells_allocated=(n + 1) * (m + 1),
+    )
+
+    return AlignmentTrace(
+        result=result,
+        matrix=matrix_tuple,
+        start_cell=(max_i, max_j),
+        stop_cell=(i, j),
+        path_cells=tuple(path_cells),
+        traceback_steps=tuple(steps),
     )

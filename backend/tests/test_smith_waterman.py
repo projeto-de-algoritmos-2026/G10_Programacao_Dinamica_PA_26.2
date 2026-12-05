@@ -14,6 +14,7 @@ from backend.algorithms import (
     AlignmentResult,
     ScoringConfig,
     align_local,
+    score_local,
 )
 from backend.tests.oracle import ORACLE_SCORINGS, SMALL_SEQUENCES, brute_force_local_score
 
@@ -233,13 +234,14 @@ def test_local_traceback_breaks_predecessor_ties(
     assert result.columns == columns
 
 
-@pytest.mark.parametrize("scoring", ORACLE_SCORINGS)
+@pytest.mark.parametrize("scoring", (*ORACLE_SCORINGS, ScoringConfig(100, -100, -100)))
 def test_local_matches_enumerative_oracle_and_symmetry(scoring: ScoringConfig) -> None:
     for seq_a in SMALL_SEQUENCES:
         for seq_b in SMALL_SEQUENCES:
             result = align_local(seq_a, seq_b, scoring)
             expected_score = brute_force_local_score(seq_a, seq_b, scoring)
             assert result.score == expected_score, (seq_a, seq_b)
+            assert score_local(seq_a, seq_b, scoring) == expected_score, (seq_a, seq_b)
             _assert_local_invariants(seq_a, seq_b, result, scoring)
 
             swapped = align_local(seq_b, seq_a, scoring)

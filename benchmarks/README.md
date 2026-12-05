@@ -33,6 +33,19 @@ python -m benchmarks.run_alignment --output benchmarks/series --series all
 
 Com mais de uma série, cada uma é gravada em um subdiretório de `--output`; com uma só, direto em `--output`. As séries medem o núcleo, não o endpoint de lote. A coleta cria os subdiretórios no repositório, então `git_status_at_start` das séries seguintes lista as anteriores.
 
+## Escore com linhas rolantes (TA-17)
+
+```sh
+python -m benchmarks.run_alignment --output benchmarks/reproducao-ta17 --compare-score --series all --series score_large
+python -m benchmarks.scoring_experiment --output benchmarks/reproducao-ta17/scoring.csv
+```
+
+`--compare-score` mede, para cada cenário e algoritmo, as implementações `traceback` e `rolling` com os mesmos tokens e parâmetros. A coleta verifica a igualdade do escore e identifica a implementação nos CSVs. `cells_allocated` conta as posições de programação dinâmica alocadas de uma vez: a matriz completa, duas linhas do tamanho do menor lado mais a borda, ou zero quando a função de escore resolve diretamente um lado vazio.
+
+`score_large` acrescenta `1000 × 1000`, `128 × 8000` e `8000 × 128` em chamadas diretas ao núcleo. Para incluir a série, informe seu nome junto de `--compare-score`. A checagem de fronteira continua usando a cota do serviço, de 250.000 células.
+
+O experimento de pontuação grava os escores dos dois algoritmos para o corpus TA-10 e para duas variantes sintéticas de inserção. O CSV inclui os parâmetros de cada esquema e a configuração afim equivalente à penalidade linear. Consulte a [coleta TA-17](ta17/) e a [análise dos resultados](../docs/resultados.md#escalabilidade-e-pontuação-ta-17).
+
 ## Rodada de referência
 
 A coleta de 30/11/2026 usou o commit `4a5215af998d9628c7858a810f0ba9496b592229` em uma worktree limpa, Windows 11 Pro x86-64 (build 26300), Ryzen 5 3550H (4 núcleos, 8 CPUs lógicas), 21,9 GiB de RAM visível e CPython 3.12.10 x86-64. O host estava no plano de energia Alto desempenho, com Docker Desktop ativo. Duas observações pontuais de CPU global com `psutil.cpu_percent(interval=2)` indicaram 100,0% antes e 99,7% depois da rodada. Os metadados registram as leituras transcritas da saída do terminal, com `null` para os horários individuais. Os horários de início e fim registrados são os da rodada do benchmark. A coleta foi feita sem afinidade de CPU definida. [Metadados e comando](ta08/metadata.json)

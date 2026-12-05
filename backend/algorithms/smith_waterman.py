@@ -68,6 +68,43 @@ def _fill_local_matrix(
     return dp, max_score, max_i, max_j
 
 
+def score_local(
+    seq_a: Sequence[str],
+    seq_b: Sequence[str],
+    scoring: ScoringConfig | None = None,
+) -> int:
+    """Calcula o escore local em O(nm) tempo e O(min(n, m) + 1) memória auxiliar."""
+    cfg = DEFAULT_SCORING if scoring is None else scoring
+    if len(seq_a) < len(seq_b):
+        seq_a, seq_b = seq_b, seq_a
+    if not seq_b:
+        return 0
+
+    width = len(seq_b) + 1
+    gap, match, mismatch = cfg.gap, cfg.match, cfg.mismatch
+    previous = [0] * width
+    current = [0] * width
+    max_score = 0
+    for token_a in seq_a:
+        for j, token_b in enumerate(seq_b, start=1):
+            substitution = match if token_a == token_b else mismatch
+            diag = previous[j - 1] + substitution
+            up = previous[j] + gap
+            left = current[j - 1] + gap
+            best = 0
+            if diag > best:
+                best = diag
+            if up > best:
+                best = up
+            if left > best:
+                best = left
+            current[j] = best
+            if best > max_score:
+                max_score = best
+        previous, current = current, previous
+    return max_score
+
+
 def align_local(
     seq_a: Sequence[str],
     seq_b: Sequence[str],

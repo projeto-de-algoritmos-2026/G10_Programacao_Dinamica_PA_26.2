@@ -55,6 +55,20 @@ SCENARIOS = (
     Scenario("identical_high_scores", 499, 499, "identical", ScoringConfig(100, -100, -100)),
 )
 
+# Séries de crescimento automatizadas (TA-16). "p0" é a rodada de referência da TA-08.
+SERIES: dict[str, tuple[Scenario, ...]] = {
+    "p0": SCENARIOS,
+    "square": tuple(Scenario(f"series_square_{n}", n, n) for n in (32, 64, 128, 256, 384, 499)),
+    "rectangular": tuple(
+        Scenario(f"series_rectangular_16x{m}", 16, m) for m in (128, 256, 512, 1024, 2000)
+    ),
+}
+
+
+def scenarios_by_name() -> dict[str, Scenario]:
+    return {scenario.name: scenario for scenarios in SERIES.values() for scenario in scenarios}
+
+
 BOUNDARY_DIMENSIONS = (
     (498, 500),
     (499, 499),
@@ -208,7 +222,7 @@ def git_output(*args: str) -> str:
     return subprocess.check_output(["git", *args], cwd=ROOT, text=True).rstrip()
 
 
-def run(args: argparse.Namespace) -> None:
+def run(args: argparse.Namespace, series: str, output: Path) -> None:
     from backend.analysis import DEFAULT_MAX_CELLS
 
     metadata = {
@@ -228,12 +242,13 @@ def run(args: argparse.Namespace) -> None:
         "random_tokens": TOKENS,
         "demo_fixture": DEMO_FIXTURE.as_posix(),
         "cell_limit": DEFAULT_MAX_CELLS,
-        "scenarios": [asdict(scenario) for scenario in SCENARIOS],
+        "series": series,
+        "scenarios": [asdict(scenario) for scenario in SERIES[series]],
         "started_at_utc": datetime.now(timezone.utc).isoformat(),
     }
     samples = []
     summaries = []
-    for scenario in SCENARIOS:
+    for scenario in SERIES[series]:
         for algorithm in ALGORITHMS:
             timing = measure_in_subprocess(scenario, algorithm, "time", args.warmups, args.repeats)
             resident = measure_in_subprocess(scenario, algorithm, "resident", args.warmups, args.repeats)
@@ -257,14 +272,14 @@ def run(args: argparse.Namespace) -> None:
 
     boundaries = verify_boundaries(DEFAULT_MAX_CELLS)
     metadata["finished_at_utc"] = datetime.now(timezone.utc).isoformat()
-    args.output.mkdir(parents=True, exist_ok=True)
-    write_csv(args.output / "samples.csv", samples)
-    write_csv(args.output / "summary.csv", summaries)
-    write_csv(args.output / "boundaries.csv", boundaries)
-    (args.output / "metadata.json").write_text(
+    output.mkdir(parents=True, exist_ok=True)
+    write_csv(output / "samples.csv", samples)
+    write_csv(output / "summary.csv", summaries)
+    write_csv(output / "boundaries.csv", boundaries)
+    (output / "metadata.json").write_text(
         json.dumps(metadata, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
     )
-    print(f"Benchmark concluído. Resultados em {args.output}.")
+    print(f"Série {series} concluída. Resultados em {output}.")
 
 
 def main() -> None:
@@ -273,6 +288,12 @@ def main() -> None:
     parser.add_argument("--warmups", type=int, default=1, help="Aquecimentos por caso (mínimo 1).")
     parser.add_argument("--repeats", type=int, default=5, help="Tempos por caso (mínimo 5).")
     parser.add_argument("--conditions", default="", help="Condições observadas durante a coleta.")
+    parser.add_argument(
+        "--series",
+        action="append",
+        choices=(*SERIES, "all"),
+        help="Série a coletar, repetível. 'all' coleta todas; o padrão é 'p0'.",
+    )
     parser.add_argument("--worker", nargs=3, metavar=("MODE", "SCENARIO", "ALGORITHM"), help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.warmups < 1 or args.repeats < 5:
@@ -281,14 +302,18 @@ def main() -> None:
         mode, name, algorithm = args.worker
         if mode not in ("time", "resident"):
             parser.error("Modo de medição inválido.")
-        scenario = next(scenario for scenario in SCENARIOS if scenario.name == name)
+        scenario = scenarios_by_name()[name]
         print(json.dumps(measure(scenario, algorithm, mode, args.warmups, args.repeats)))
         return
     if not args.output:
         parser.error("Informe --output.")
     if sys.platform not in METHODS:
         parser.error("O benchmark de memória requer Windows ou Linux.")
-    run(args)
+    requested = args.series or ["p0"]
+    names = list(SERIES) if "all" in requested else list(dict.fromkeys(requested))
+    for name in names:
+        # Com uma única série, os arquivos ficam em --output, como na TA-08.
+        run(args, name, args.output / name if len(names) > 1 else args.output)
 
 
 if __name__ == "__main__":

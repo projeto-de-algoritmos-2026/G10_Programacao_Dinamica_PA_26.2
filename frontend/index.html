@@ -139,7 +139,13 @@
           <h2>Resultado do alinhamento</h2>
           <span id="res-status" class="badge"></span>
         </div>
-        <div id="res-params" class="params-summary"></div>
+        <div class="summary-actions">
+          <div id="res-params" class="params-summary"></div>
+          <div class="export-controls" role="group" aria-label="Exportar relatório">
+            <button id="btn-export-json" type="button" class="btn-chip">Exportar JSON</button>
+            <button id="btn-export-md" type="button" class="btn-chip">Exportar Markdown</button>
+          </div>
+        </div>
       </div>
 
       <div class="metrics-grid">

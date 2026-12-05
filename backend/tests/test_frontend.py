@@ -41,6 +41,8 @@ def test_frontend_assets_served_on_same_origin() -> None:
         'id="lab-matrix-table"',
         'id="lab-steps-list"',
         'id="btn-lab-toggle-alg"',
+        'id="btn-export-json"',
+        'id="btn-export-md"',
     ):
         assert element_id in html
 

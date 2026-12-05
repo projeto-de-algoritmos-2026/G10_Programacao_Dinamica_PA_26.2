@@ -91,6 +91,8 @@ const el = {
   auditShaB: document.getElementById("audit-sha-b"),
   auditListA: document.getElementById("audit-list-a"),
   auditListB: document.getElementById("audit-list-b"),
+  btnExportJson: document.getElementById("btn-export-json"),
+  btnExportMd: document.getElementById("btn-export-md"),
   visualLabPanel: document.getElementById("visual-lab-panel"),
   labBudgetBadge: document.getElementById("lab-budget-badge"),
   btnLabToggleAlg: document.getElementById("btn-lab-toggle-alg"),
@@ -127,6 +129,8 @@ const labState = {
   data: null,
   activeStepIndex: null, // null = caminho completo; 0..K-1 = passo selecionado
 };
+
+let lastRequestPayload = null;
 
 function formatPercent(value) {
   if (value === null || value === undefined) {
@@ -639,6 +643,7 @@ async function handleSubmit(event) {
       showError(body.error || { code: `http_${response.status}`, message: "Erro na requisição." });
       return;
     }
+    lastRequestPayload = payload;
     renderResult(body);
     await fetchVisualLab(payload);
   } catch {
@@ -653,6 +658,58 @@ async function handleSubmit(event) {
     comparisonPending = false;
     el.btnCompare.disabled = false;
     el.btnLabToggleAlg.disabled = false;
+  }
+}
+
+async function handleExportReport(format) {
+  if (!lastRequestPayload) {
+    return;
+  }
+  const url = format === "markdown" ? "/align/report?format=markdown" : "/align/report";
+  el.btnExportJson.disabled = true;
+  el.btnExportMd.disabled = true;
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(lastRequestPayload),
+    });
+    if (!response.ok) {
+      const errBody = await response.json();
+      showError(errBody.error || { code: `http_${response.status}`, message: "Falha ao exportar relatório." });
+      return;
+    }
+    const content =
+      format === "markdown"
+        ? await response.text()
+        : `${JSON.stringify(await response.json(), null, 2)}\n`;
+    const mime =
+      format === "markdown"
+        ? "text/markdown;charset=utf-8"
+        : "application/json;charset=utf-8";
+    const ext = format === "markdown" ? "md" : "json";
+    const filename = `threatalign-report-${lastRequestPayload.algorithm}-${lastRequestPayload.normalization}.${ext}`;
+
+    const blob = new Blob([content], { type: mime });
+    const blobUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = blobUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(blobUrl);
+  } catch {
+    showError({
+      code: "network_error",
+      message: "Não foi possível exportar o relatório pela API local.",
+      field: null,
+      source_position: null,
+      details: {},
+    });
+  } finally {
+    el.btnExportJson.disabled = false;
+    el.btnExportMd.disabled = false;
   }
 }
 
@@ -723,6 +780,9 @@ el.btnLabToggleAlg.addEventListener("click", () => {
       : "needleman_wunsch";
   el.form.requestSubmit();
 });
+
+el.btnExportJson.addEventListener("click", () => handleExportReport("json"));
+el.btnExportMd.addEventListener("click", () => handleExportReport("markdown"));
 
 attachFileLoader(el.fileA, el.formatA, el.contentA);
 attachFileLoader(el.fileB, el.formatB, el.contentB);

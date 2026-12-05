@@ -11,12 +11,20 @@ import subprocess
 import sys
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
+from itertools import product
 from pathlib import Path
 from random import Random
 from statistics import median
 from time import perf_counter_ns
 
-from backend.algorithms import DEFAULT_SCORING, ScoringConfig, align_global, align_local
+from backend.algorithms import (
+    DEFAULT_SCORING,
+    ScoringConfig,
+    align_global,
+    align_local,
+    score_global,
+    score_local,
+)
 from benchmarks._resident import METHODS, peak_rss_bytes
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,6 +32,7 @@ DEMO_FIXTURE = Path("backend/tests/fixtures/ta01-align.json")
 SEED = 202608
 TOKENS = ("MOV", "ADD", "SUB", "XOR", "CMP", "NOP", "PUSH", "RET")
 ALGORITHMS = {"needleman_wunsch": align_global, "smith_waterman": align_local}
+SCORE_ALGORITHMS = {"needleman_wunsch": score_global, "smith_waterman": score_local}
 
 
 @dataclass(frozen=True)
@@ -63,10 +72,18 @@ SERIES: dict[str, tuple[Scenario, ...]] = {
         Scenario(f"series_rectangular_16x{m}", 16, m) for m in (128, 256, 512, 1024, 2000)
     ),
 }
+CORE_ONLY_SERIES = {
+    "score_large": (
+        Scenario("score_square_1000", 1000, 1000),
+        Scenario("score_wide_128x8000", 128, 8000),
+        Scenario("score_tall_8000x128", 8000, 128),
+    ),
+}
 
 
 def scenarios_by_name() -> dict[str, Scenario]:
-    return {scenario.name: scenario for scenarios in SERIES.values() for scenario in scenarios}
+    series = {**SERIES, **CORE_ONLY_SERIES}
+    return {scenario.name: scenario for scenarios in series.values() for scenario in scenarios}
 
 
 BOUNDARY_DIMENSIONS = (
@@ -103,42 +120,46 @@ def tokens_for(scenario: Scenario) -> tuple[tuple[str, ...], tuple[str, ...]]:
     )
 
 
-def measure(scenario: Scenario, algorithm: str, mode: str, warmups: int, repeats: int) -> dict:
+def measure(
+    scenario: Scenario, algorithm: str, mode: str, warmups: int, repeats: int,
+    implementation: str = "traceback",
+) -> dict:
     seq_a, seq_b = tokens_for(scenario)
     if (len(seq_a), len(seq_b)) != (scenario.n, scenario.m):
         raise ValueError(f"Dimensões inesperadas na entrada de {scenario.name}.")
 
-    align = ALGORITHMS[algorithm]
+    kernel = (SCORE_ALGORITHMS if implementation == "rolling" else ALGORITHMS)[algorithm]
     if mode == "time":
         times = []
-        for _ in range(warmups + repeats):
+        for repetition in range(warmups + repeats):
+            if repetition:
+                del result
             start = perf_counter_ns()
-            result = align(seq_a, seq_b, scenario.scoring)
+            result = kernel(seq_a, seq_b, scenario.scoring)
             duration = perf_counter_ns() - start
             times.append(duration)
-            cells = result.cells_allocated
-            score = result.score
-            del result
         measurements = {"warmup_ns": times[:warmups], "elapsed_ns": times[warmups:]}
     else:
         baseline = peak_rss_bytes()
-        result = align(seq_a, seq_b, scenario.scoring)
+        result = kernel(seq_a, seq_b, scenario.scoring)
         measurements = {"baseline_peak_rss_bytes": baseline, "peak_rss_bytes": peak_rss_bytes()}
-        cells = result.cells_allocated
-        score = result.score
 
-    if cells != scenario.cells:
-        raise ValueError(f"O núcleo declarou {cells} células para {scenario.name}.")
-    return {"score": score, **measurements}
+    if isinstance(result, int):
+        shorter = min(scenario.n, scenario.m)
+        return {"score": result, "cells_allocated": 2 * (shorter + 1) if shorter else 0, **measurements}
+    if result.cells_allocated != scenario.cells:
+        raise ValueError(f"O núcleo declarou {result.cells_allocated} células para {scenario.name}.")
+    return {"score": result.score, "cells_allocated": result.cells_allocated, **measurements}
 
 
 def measure_in_subprocess(
-    scenario: Scenario, algorithm: str, mode: str, warmups: int, repeats: int
+    scenario: Scenario, algorithm: str, mode: str, warmups: int, repeats: int,
+    implementation: str = "traceback",
 ) -> dict:
     process = subprocess.run(
         [
             sys.executable, "-m", "benchmarks.run_alignment",
-            "--worker", mode, scenario.name, algorithm,
+            "--worker", mode, scenario.name, algorithm, implementation,
             "--warmups", str(warmups), "--repeats", str(repeats),
         ],
         cwd=ROOT,
@@ -225,6 +246,8 @@ def git_output(*args: str) -> str:
 def run(args: argparse.Namespace, series: str, output: Path) -> None:
     from backend.analysis import DEFAULT_MAX_CELLS
 
+    scenarios = (SERIES | CORE_ONLY_SERIES)[series]
+    implementations = ("traceback", "rolling") if args.compare_score else ("traceback",)
     metadata = {
         "commit": git_output("rev-parse", "HEAD"),
         "git_status_at_start": git_output("status", "--porcelain"),
@@ -243,21 +266,36 @@ def run(args: argparse.Namespace, series: str, output: Path) -> None:
         "demo_fixture": DEMO_FIXTURE.as_posix(),
         "cell_limit": DEFAULT_MAX_CELLS,
         "series": series,
-        "scenarios": [asdict(scenario) for scenario in SERIES[series]],
+        "scenarios": [asdict(scenario) for scenario in scenarios],
         "started_at_utc": datetime.now(timezone.utc).isoformat(),
     }
     samples = []
     summaries = []
-    for scenario in SERIES[series]:
-        for algorithm in ALGORITHMS:
-            timing = measure_in_subprocess(scenario, algorithm, "time", args.warmups, args.repeats)
-            resident = measure_in_subprocess(scenario, algorithm, "resident", args.warmups, args.repeats)
+    if args.compare_score:
+        metadata["implementations"] = implementations
+    for scenario in scenarios:
+        reference_scores: dict[str, int] = {}
+        for algorithm, implementation in product(ALGORITHMS, implementations):
+            timing = measure_in_subprocess(
+                scenario, algorithm, "time", args.warmups, args.repeats, implementation,
+            )
+            resident = measure_in_subprocess(
+                scenario, algorithm, "resident", args.warmups, args.repeats, implementation,
+            )
             case = dict(
                 scenario=scenario.name, algorithm=algorithm, n=scenario.n, m=scenario.m,
-                cells_allocated=scenario.cells, score=timing["score"],
+                cells_allocated=timing["cells_allocated"], score=timing["score"],
             )
-            if resident.pop("score") != timing["score"]:
+            if args.compare_score:
+                case["implementation"] = implementation
+            if (
+                resident.pop("score") != timing["score"]
+                or resident.pop("cells_allocated") != timing["cells_allocated"]
+            ):
                 raise ValueError(f"Resultado divergente entre as rodadas: {case}.")
+            expected_score = reference_scores.setdefault(algorithm, timing["score"])
+            if timing["score"] != expected_score:
+                raise ValueError(f"Escore divergente da matriz completa: {case}, esperado {expected_score}.")
             for phase, times in (("warmup", timing["warmup_ns"]), ("time", timing["elapsed_ns"])):
                 samples.extend(
                     dict(case, phase=phase, repetition=i, elapsed_ns=duration)
@@ -291,26 +329,37 @@ def main() -> None:
     parser.add_argument(
         "--series",
         action="append",
-        choices=(*SERIES, "all"),
+        choices=(*SERIES, *CORE_ONLY_SERIES, "all"),
         help="Série a coletar, repetível. 'all' coleta todas; o padrão é 'p0'.",
     )
-    parser.add_argument("--worker", nargs=3, metavar=("MODE", "SCENARIO", "ALGORITHM"), help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--compare-score", action="store_true",
+        help="Compara matriz com traceback e escore por linhas rolantes.",
+    )
+    parser.add_argument(
+        "--worker", nargs=4, metavar=("MODE", "SCENARIO", "ALGORITHM", "IMPLEMENTATION"),
+        help=argparse.SUPPRESS,
+    )
     args = parser.parse_args()
     if args.warmups < 1 or args.repeats < 5:
         parser.error("Use ao menos um aquecimento e cinco repetições.")
     if args.worker:
-        mode, name, algorithm = args.worker
-        if mode not in ("time", "resident"):
+        mode, name, algorithm, implementation = args.worker
+        if mode not in ("time", "resident") or implementation not in ("traceback", "rolling"):
             parser.error("Modo de medição inválido.")
         scenario = scenarios_by_name()[name]
-        print(json.dumps(measure(scenario, algorithm, mode, args.warmups, args.repeats)))
+        print(json.dumps(measure(scenario, algorithm, mode, args.warmups, args.repeats, implementation)))
         return
     if not args.output:
         parser.error("Informe --output.")
     if sys.platform not in METHODS:
         parser.error("O benchmark de memória requer Windows ou Linux.")
     requested = args.series or ["p0"]
-    names = list(SERIES) if "all" in requested else list(dict.fromkeys(requested))
+    if "all" in requested:
+        requested = [*SERIES, *(name for name in requested if name in CORE_ONLY_SERIES)]
+    names = list(dict.fromkeys(requested))
+    if any(name in CORE_ONLY_SERIES for name in names) and not args.compare_score:
+        parser.error("A série score_large requer --compare-score.")
     for name in names:
         # Com uma única série, os arquivos ficam em --output, como na TA-08.
         run(args, name, args.output / name if len(names) > 1 else args.output)

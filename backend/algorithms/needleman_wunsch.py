@@ -62,6 +62,38 @@ def _fill_global_matrix(
     return dp
 
 
+def score_global(
+    seq_a: Sequence[str],
+    seq_b: Sequence[str],
+    scoring: ScoringConfig | None = None,
+) -> int:
+    """Calcula o escore global em O(nm) tempo e O(min(n, m) + 1) memória auxiliar."""
+    cfg = DEFAULT_SCORING if scoring is None else scoring
+    if len(seq_a) < len(seq_b):
+        seq_a, seq_b = seq_b, seq_a
+    if not seq_b:
+        return len(seq_a) * cfg.gap
+
+    width = len(seq_b) + 1
+    gap, match, mismatch = cfg.gap, cfg.match, cfg.mismatch
+    previous = [j * gap for j in range(width)]
+    current = [0] * width
+    for i, token_a in enumerate(seq_a, start=1):
+        current[0] = i * gap
+        for j, token_b in enumerate(seq_b, start=1):
+            substitution = match if token_a == token_b else mismatch
+            best = previous[j - 1] + substitution
+            up = previous[j] + gap
+            left = current[j - 1] + gap
+            if up > best:
+                best = up
+            if left > best:
+                best = left
+            current[j] = best
+        previous, current = current, previous
+    return previous[-1]
+
+
 def align_global(
     seq_a: Sequence[str],
     seq_b: Sequence[str],

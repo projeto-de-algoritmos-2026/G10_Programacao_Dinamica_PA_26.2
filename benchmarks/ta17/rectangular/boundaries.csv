@@ -1,0 +1,17 @@
+algorithm,n,m,requested_cells,limit,outcome,http_status,cells_allocated,error_code
+needleman_wunsch,498,500,249999,250000,accepted,200,249999,
+needleman_wunsch,499,499,250000,250000,accepted,200,250000,
+needleman_wunsch,1999,124,250000,250000,accepted,200,250000,
+needleman_wunsch,124,1999,250000,250000,accepted,200,250000,
+needleman_wunsch,128,1937,250002,250000,rejected,422,,cell_limit_exceeded
+needleman_wunsch,500,499,250500,250000,rejected,422,,cell_limit_exceeded
+needleman_wunsch,2000,124,250125,250000,rejected,422,,cell_limit_exceeded
+needleman_wunsch,124,2000,250125,250000,rejected,422,,cell_limit_exceeded
+smith_waterman,498,500,249999,250000,accepted,200,249999,
+smith_waterman,499,499,250000,250000,accepted,200,250000,
+smith_waterman,1999,124,250000,250000,accepted,200,250000,
+smith_waterman,124,1999,250000,250000,accepted,200,250000,
+smith_waterman,128,1937,250002,250000,rejected,422,,cell_limit_exceeded
+smith_waterman,500,499,250500,250000,rejected,422,,cell_limit_exceeded
+smith_waterman,2000,124,250125,250000,rejected,422,,cell_limit_exceeded
+smith_waterman,124,2000,250125,250000,rejected,422,,cell_limit_exceeded

@@ -51,7 +51,20 @@ const PRESETS = {
   },
 };
 
+const BATCH_EXAMPLE = [
+  { label: "base", format: "text", content: PRESETS.global_nop.contentA },
+  { label: "com_nop", format: "json", content: JSON.parse(PRESETS.global_nop.contentB) },
+  { label: "trecho_add", format: "text", content: PRESETS.local_add.contentA },
+  { label: "outro", format: "text", content: PRESETS.local_add.contentB },
+];
+
 const el = {
+  batchInput: document.getElementById("batch-input"),
+  batchFiles: document.getElementById("batch-files"),
+  btnBatchExample: document.getElementById("btn-batch-example"),
+  btnBatchRun: document.getElementById("btn-batch-run"),
+  batchNotice: document.getElementById("batch-notice"),
+  batchTable: document.getElementById("batch-table"),
   form: document.getElementById("compare-form"),
   formatA: document.getElementById("format-a"),
   formatB: document.getElementById("format-b"),
@@ -203,6 +216,26 @@ function buildSidePayload(sideName, format, rawText) {
     };
   }
   return { format: "json", content: parsed };
+}
+
+// Comparação simples e lote compartilham a trava de admissão da API.
+function setPending(pending) {
+  comparisonPending = pending;
+  el.btnCompare.disabled = pending;
+  el.btnLabToggleAlg.disabled = pending;
+  el.btnBatchRun.disabled = pending;
+}
+
+function readParameters() {
+  return {
+    algorithm: el.algorithm.value,
+    normalization: el.normalization.value,
+    scoring: {
+      match: parseIntField(el.scoreMatch, "scoring.match"),
+      mismatch: parseIntField(el.scoreMismatch, "scoring.mismatch"),
+      gap: parseIntField(el.scoreGap, "scoring.gap"),
+    },
+  };
 }
 
 function parseIntField(inputEl, fieldName) {
@@ -616,22 +649,14 @@ async function handleSubmit(event) {
     payload = {
       a: buildSidePayload("a", el.formatA.value, el.contentA.value),
       b: buildSidePayload("b", el.formatB.value, el.contentB.value),
-      algorithm: el.algorithm.value,
-      normalization: el.normalization.value,
-      scoring: {
-        match: parseIntField(el.scoreMatch, "scoring.match"),
-        mismatch: parseIntField(el.scoreMismatch, "scoring.mismatch"),
-        gap: parseIntField(el.scoreGap, "scoring.gap"),
-      },
+      ...readParameters(),
     };
   } catch (clientErr) {
     showError(clientErr);
     return;
   }
 
-  comparisonPending = true;
-  el.btnCompare.disabled = true;
-  el.btnLabToggleAlg.disabled = true;
+  setPending(true);
   try {
     const response = await fetch("/align", {
       method: "POST",
@@ -655,10 +680,139 @@ async function handleSubmit(event) {
       details: {},
     });
   } finally {
-    comparisonPending = false;
-    el.btnCompare.disabled = false;
-    el.btnLabToggleAlg.disabled = false;
+    setPending(false);
   }
+}
+
+function openPair(request, pair) {
+  if (comparisonPending) {
+    return;
+  }
+  for (const [side, index] of [["A", pair.a], ["B", pair.b]]) {
+    const sequence = request.sequences[index];
+    el[`format${side}`].value = sequence.format;
+    el[`content${side}`].value =
+      sequence.format === "text" ? sequence.content : JSON.stringify(sequence.content, null, 2);
+  }
+  // Parâmetros do lote exibido, mesmo que o formulário tenha mudado depois.
+  el.algorithm.value = request.algorithm;
+  el.normalization.value = request.normalization;
+  el.scoreMatch.value = String(request.scoring.match);
+  el.scoreMismatch.value = String(request.scoring.mismatch);
+  el.scoreGap.value = String(request.scoring.gap);
+  el.form.requestSubmit();
+  el.form.scrollIntoView({ behavior: "smooth" });
+}
+
+function renderBatch(request, data) {
+  const pairs = new Map(data.pairs.map((pair) => [`${pair.a},${pair.b}`, pair]));
+  const headRow = document.createElement("tr");
+  headRow.appendChild(document.createElement("th"));
+  for (const sequence of data.sequences) {
+    const th = document.createElement("th");
+    th.textContent = sequence.label;
+    headRow.appendChild(th);
+  }
+  const rows = data.sequences.map((sequence, i) => {
+    const tr = document.createElement("tr");
+    const head = document.createElement("th");
+    head.textContent = `${sequence.label} (${sequence.length})`;
+    tr.appendChild(head);
+    data.matrix[i].forEach((similarity, j) => {
+      const td = document.createElement("td");
+      if (i === j) {
+        td.textContent = "—";
+      } else {
+        const pair = pairs.get(`${Math.min(i, j)},${Math.max(i, j)}`);
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "batch-cell";
+        button.textContent = formatPercent(similarity);
+        button.title =
+          `${data.sequences[pair.a].label} × ${data.sequences[pair.b].label}: ` +
+          `escore ${pair.score}, identidade ${formatPercent(pair.identity)}, ` +
+          `cobertura ${formatPercent(pair.coverage_a)} / ${formatPercent(pair.coverage_b)}`;
+        // Escala sequencial de um só tom; o valor também aparece em texto.
+        button.style.backgroundColor = `rgba(59, 130, 246, ${(similarity ?? 0) * 0.8})`;
+        button.addEventListener("click", () => openPair(request, pair));
+        td.appendChild(button);
+      }
+      tr.appendChild(td);
+    });
+    return tr;
+  });
+  el.batchTable.replaceChildren(headRow, ...rows);
+  el.batchNotice.textContent =
+    `${data.pairs.length} par(es) · ${data.total_cells} células · ` +
+    `${data.algorithm} · ${data.normalization}`;
+}
+
+async function runBatch() {
+  if (comparisonPending) {
+    return;
+  }
+  el.batchTable.replaceChildren();
+
+  let request;
+  try {
+    let sequences;
+    try {
+      sequences = JSON.parse(el.batchInput.value);
+    } catch {
+      throw { message: "O lote deve ser um array JSON de objetos com label, format e content." };
+    }
+    request = { sequences, ...readParameters() };
+  } catch (clientErr) {
+    el.batchNotice.textContent = clientErr.message;
+    return;
+  }
+
+  setPending(true);
+  el.batchNotice.textContent = "Comparando o lote…";
+  try {
+    const response = await fetch("/align/batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request),
+    });
+    const body = await response.json();
+    if (!response.ok) {
+      const err = body.error || {};
+      const where = err.field ? ` (campo: ${err.field})` : "";
+      el.batchNotice.textContent = `${err.code || `http_${response.status}`}: ${err.message}${where}`;
+      return;
+    }
+    renderBatch(request, body);
+  } catch {
+    el.batchNotice.textContent = "Não foi possível consultar /align/batch.";
+  } finally {
+    setPending(false);
+  }
+}
+
+async function loadBatchFiles() {
+  const files = Array.from(el.batchFiles.files || []);
+  if (files.length === 0) {
+    return;
+  }
+  try {
+    const sequences = await Promise.all(
+      files.map(async (file) => {
+        const text = await file.text();
+        const format = file.name.toLowerCase().endsWith(".json") ? "json" : "text";
+        return {
+          label: file.name,
+          format,
+          content: format === "json" ? JSON.parse(text) : text,
+        };
+      })
+    );
+    el.batchInput.value = JSON.stringify(sequences, null, 2);
+    el.batchNotice.textContent = `${sequences.length} arquivo(s) carregado(s).`;
+  } catch {
+    el.batchNotice.textContent = "Um dos arquivos .json não contém JSON válido.";
+  }
+  el.batchFiles.value = "";
 }
 
 async function handleExportReport(format) {
@@ -787,6 +941,11 @@ el.btnExportMd.addEventListener("click", () => handleExportReport("markdown"));
 attachFileLoader(el.fileA, el.formatA, el.contentA);
 attachFileLoader(el.fileB, el.formatB, el.contentB);
 el.form.addEventListener("submit", handleSubmit);
+el.btnBatchRun.addEventListener("click", runBatch);
+el.batchFiles.addEventListener("change", loadBatchFiles);
+el.btnBatchExample.addEventListener("click", () => {
+  el.batchInput.value = JSON.stringify(BATCH_EXAMPLE, null, 2);
+});
 
 // Carrega o exemplo principal da TA-01 por padrão
 applyPreset("global_nop");

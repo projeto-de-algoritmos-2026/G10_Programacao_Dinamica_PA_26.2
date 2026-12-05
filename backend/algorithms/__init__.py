@@ -1,7 +1,7 @@
 """Núcleo de programação dinâmica do ThreatAlign."""
 
-from backend.algorithms.needleman_wunsch import align_global
-from backend.algorithms.smith_waterman import align_local
+from backend.algorithms.needleman_wunsch import align_global, align_global_with_trace
+from backend.algorithms.smith_waterman import align_local, align_local_with_trace
 from backend.algorithms.types import (
     DEFAULT_SCORING,
     AlgorithmName,
@@ -9,8 +9,11 @@ from backend.algorithms.types import (
     AlignmentInterval,
     AlignmentResult,
     AlignmentStatus,
+    AlignmentTrace,
     ColumnOperation,
     ScoringConfig,
+    TracebackDirection,
+    TracebackStep,
 )
 
 __all__ = [
@@ -19,9 +22,14 @@ __all__ = [
     "AlignmentInterval",
     "AlignmentResult",
     "AlignmentStatus",
+    "AlignmentTrace",
     "ColumnOperation",
     "DEFAULT_SCORING",
     "ScoringConfig",
+    "TracebackDirection",
+    "TracebackStep",
     "align_global",
+    "align_global_with_trace",
     "align_local",
+    "align_local_with_trace",
 ]

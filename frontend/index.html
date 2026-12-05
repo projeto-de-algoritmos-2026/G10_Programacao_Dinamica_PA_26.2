@@ -139,7 +139,13 @@
           <h2>Resultado do alinhamento</h2>
           <span id="res-status" class="badge"></span>
         </div>
-        <div id="res-params" class="params-summary"></div>
+        <div class="summary-actions">
+          <div id="res-params" class="params-summary"></div>
+          <div class="export-controls" role="group" aria-label="Exportar relatório">
+            <button id="btn-export-json" type="button" class="btn-chip">Exportar JSON</button>
+            <button id="btn-export-md" type="button" class="btn-chip">Exportar Markdown</button>
+          </div>
+        </div>
       </div>
 
       <div class="metrics-grid">
@@ -201,6 +207,46 @@
             </thead>
             <tbody id="columns-tbody"></tbody>
           </table>
+        </div>
+      </article>
+
+      <article id="visual-lab-panel" class="panel lab-panel">
+        <div class="panel-header">
+          <div class="lab-title-group">
+            <h3>Laboratório visual · Matriz DP e Traceback</h3>
+            <span id="lab-budget-badge" class="badge badge-neutral"></span>
+          </div>
+          <div class="panel-controls">
+            <button id="btn-lab-toggle-alg" type="button" class="btn-chip">
+              Alternar Global ↔ Local
+            </button>
+          </div>
+        </div>
+
+        <div id="lab-notice" class="empty-state hidden"></div>
+
+        <div id="lab-body" class="lab-body hidden">
+          <p id="lab-mode-summary" class="lab-mode-summary"></p>
+
+          <div id="lab-controls" class="lab-controls" role="group" aria-label="Controles do traceback">
+            <button id="btn-step-start" type="button" class="btn-chip">Início</button>
+            <button id="btn-step-prev" type="button" class="btn-chip">Anterior</button>
+            <button id="btn-step-next" type="button" class="btn-chip">Próximo</button>
+            <button id="btn-step-end" type="button" class="btn-chip">Fim</button>
+            <button id="btn-step-all" type="button" class="btn-chip">Caminho completo</button>
+            <span id="lab-step-indicator" class="lab-step-indicator"></span>
+          </div>
+
+          <div id="lab-step-detail" class="lab-step-detail"></div>
+
+          <div id="lab-matrix-wrap" class="table-wrap lab-matrix-wrap">
+            <table id="lab-matrix-table" class="lab-matrix-table"></table>
+          </div>
+
+          <div class="lab-steps-section">
+            <h4>Passos do traceback (execução real)</h4>
+            <ol id="lab-steps-list" class="lab-steps-list"></ol>
+          </div>
         </div>
       </article>
 

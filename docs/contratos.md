@@ -92,6 +92,20 @@ A [fixture JSON da TA-01](../backend/tests/fixtures/ta01-align.json) tem requisi
 
 Na TA-09, o adaptador ELF pode produzir o mesmo formato canônico com `format: "elf"`, `source_position: null` e `address` em hexadecimal minúsculo com prefixo `0x`. A proveniência inclui o SHA-256 do arquivo, arquitetura, nome e índice da seção, faixa de endereços e contagens de bytes e instruções. O transporte para inspeção e seleção da região, bem como seus erros de arquivo, arquitetura e região, será detalhado após o aceite da TA-07.
 
+## Laboratório visual (`POST /align/trace` — TA-12)
+
+`POST /align/trace` aceita exatamente o mesmo envelope de `POST /align` e aplica as mesmas validações de transporte (`415`, `413`, `400`) e trava de admissão (`503`). As cotas de comparação configuradas na aplicação (instruções, bytes por instrução e células) valem também aqui, com os mesmos códigos de erro de `POST /align`; para cada recurso prevalece a mais restritiva. Para manter a exibição interativa legível, o laboratório visual aplica um orçamento próprio antes da normalização e da alocação da matriz: até `16` instruções por lado e `289` células alocadas (`(16 + 1) × (16 + 1)`). Entradas acima desse teto retornam HTTP `422` com `code: "visual_lab_limit_exceeded"` e `details` contendo `requested_cells`, `max_cells`, `max_instructions_per_side`, `n` e `m`.
+
+A resposta de sucesso retorna todos os campos de `POST /align` acrescidos do objeto `visual_lab`, com `limits`, dimensões (`rows`, `cols`), rótulos (`row_labels`, `col_labels`), a matriz real `matrix`, `start_cell`, `stop_cell`, `path_cells` e `traceback_steps` (em ordem real de reconstrução do traceback, cada passo vinculado a `columns[column_index]`). A [fixture da TA-12](../backend/tests/fixtures/ta12-visual-lab.json) verifica a matriz e os passos contra a execução do núcleo e contrasta global e local sobre a mesma entrada.
+
+## Relatório exportável e reexecução (`POST /align/report` — TA-13)
+
+`POST /align/report` aceita o mesmo corpo JSON de `POST /align` (com as mesmas cotas e trava de admissão) e exporta um relatório versionado (`schema: "threatalign.comparison_report"`, `report_version: "1.0"`, cabeçalho `X-ThreatAlign-Report-Version: 1.0`). O documento registra `generated_at`, `versions`, `parameters`, `regions` (digests, totais, intervalos alinhados e coberturas), `reproduction` (requisição completa e referências por SHA-256), `inputs`, `result` (status, escore, intervalos, métricas, colunas e estatísticas) e `limitations`. O parâmetro opcional `?format=markdown` gera uma síntese legível em Markdown.
+
+`POST /align/report/replay` recebe um relatório JSON exportado, reexecuta a comparação a partir dos dados reproduzíveis e verifica a igualdade de todas as seções determinísticas (versões, parâmetros, regiões, referências, entradas, resultado, contagens da matriz e limitações), retornando `reproducible` e eventuais `mismatches`. Apenas `generated_at` e `result.algorithm_stats.elapsed_ms` não têm o valor comparado. Relatórios fora do esquema, inclusive com seção ou campo obrigatório ausente, retornam HTTP `422` com `code: "invalid_report"`. `reproduction.request` é opcional; sem ele, a entrada é reconstruída das instruções canônicas, o `format` declarado só é conferido entre as seções e `source_position` não é comparado.
+
+O corpo do replay aceita até 8 vezes o limite de entrada (`2 MiB` com o padrão de `256 KiB`). A exportação JSON recusa com HTTP `413` e `code: "report_limit_exceeded"` um relatório que, indentado, ultrapasse esse teto.
+
 ## Extensão PE x86-64 (`POST /inspect/pe` e `POST /align/pe` — TA-14)
 
 - `POST /inspect/pe` recebe `{"content_base64": string}` (sujeito às mesmas travas de transporte `415`, `413`, `400` e admissão `503`), valida o binário PE32+ x86-64 em subprocesso isolado (recebendo os bytes apenas via `stdin`) e retorna `format: "pe"`, `architecture: "x86-64"`, `dialect: "x86-64-intel"`, `file_sha256`, `file_size`, `image_base`, `sections` e `executable_sections`.

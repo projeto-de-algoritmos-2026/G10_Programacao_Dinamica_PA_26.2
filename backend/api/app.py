@@ -7,8 +7,8 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, Query, Request
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from backend.analysis.errors import ThreatAlignError
@@ -19,10 +19,21 @@ from backend.analysis.pe_adapter import (
     decode_base64_pe,
     inspect_pe_binary,
 )
+from backend.analysis.report import (
+    REPORT_BODY_FACTOR,
+    REPORT_SCHEMA_VERSION,
+    export_comparison_report,
+    render_report_markdown,
+    replay_comparison_report,
+    serialized_report_size,
+)
 from backend.analysis.service import (
     DEFAULT_LIMITS,
+    DEFAULT_VISUAL_LAB_LIMITS,
     ComparisonLimits,
+    VisualLabLimits,
     compare_sequences,
+    compare_sequences_with_trace,
 )
 
 DEFAULT_MAX_BODY_BYTES = 262_144  # 256 KiB
@@ -62,14 +73,19 @@ def _is_json_content_type(content_type: str | None) -> bool:
 def create_app(
     *,
     limits: ComparisonLimits | None = None,
+    visual_limits: VisualLabLimits | None = None,
     pe_limits: PEWorkerLimits | None = None,
     max_body_bytes: int = DEFAULT_MAX_BODY_BYTES,
     frontend_dir: Path | None = DEFAULT_FRONTEND_DIR,
 ) -> FastAPI:
     """Cria a instância FastAPI configurada com limites e trava de admissão."""
     cfg_limits = DEFAULT_LIMITS if limits is None else limits
+    cfg_visual_limits = (
+        DEFAULT_VISUAL_LAB_LIMITS if visual_limits is None else visual_limits
+    )
     cfg_pe_limits = DEFAULT_PE_LIMITS if pe_limits is None else pe_limits
     admission_lock = threading.Lock()
+    max_report_bytes = max_body_bytes * REPORT_BODY_FACTOR
 
     application = FastAPI(
         title="ThreatAlign",
@@ -78,10 +94,13 @@ def create_app(
     )
     application.state.admission_lock = admission_lock
     application.state.limits = cfg_limits
+    application.state.visual_limits = cfg_visual_limits
     application.state.pe_limits = cfg_pe_limits
     application.state.max_body_bytes = max_body_bytes
 
-    async def _read_json_payload(request: Request) -> tuple[Any, JSONResponse | None]:
+    async def _read_json_payload(
+        request: Request, max_bytes: int = max_body_bytes
+    ) -> tuple[Any, JSONResponse | None]:
         # 1) Verificação do tipo de mídia antes de ler/decodificar
         if not _is_json_content_type(request.headers.get("content-type")):
             return None, _error_response(
@@ -97,30 +116,30 @@ def create_app(
                 declared_len = int(content_length_hdr)
             except ValueError:
                 declared_len = -1
-            if declared_len > max_body_bytes:
+            if declared_len > max_bytes:
                 return None, _error_response(
                     status_code=413,
                     code="body_limit_exceeded",
                     message=(
-                        f"O corpo da requisição excede o limite de {max_body_bytes} bytes. "
+                        f"O corpo da requisição excede o limite de {max_bytes} bytes. "
                         "Reduza o tamanho dos recortes enviados."
                     ),
-                    details={"limit": max_body_bytes},
+                    details={"limit": max_bytes},
                 )
 
         chunks: list[bytes] = []
         total_bytes = 0
         async for chunk in request.stream():
             total_bytes += len(chunk)
-            if total_bytes > max_body_bytes:
+            if total_bytes > max_bytes:
                 return None, _error_response(
                     status_code=413,
                     code="body_limit_exceeded",
                     message=(
-                        f"O corpo da requisição excede o limite de {max_body_bytes} bytes. "
+                        f"O corpo da requisição excede o limite de {max_bytes} bytes. "
                         "Reduza o tamanho dos recortes enviados."
                     ),
-                    details={"limit": max_body_bytes},
+                    details={"limit": max_bytes},
                 )
             chunks.append(chunk)
 
@@ -166,6 +185,123 @@ def create_app(
                 status_code=500,
                 code="internal_error",
                 message="Erro interno inesperado ao processar a comparação.",
+            )
+        finally:
+            admission_lock.release()
+
+    @application.post("/align/trace")
+    async def align_trace_endpoint(request: Request) -> JSONResponse:
+        payload, err_response = await _read_json_payload(request)
+        if err_response is not None:
+            return err_response
+
+        if not admission_lock.acquire(blocking=False):
+            return _error_response(
+                status_code=503,
+                code="comparison_busy",
+                message="Já existe uma comparação em andamento. Tente novamente em instantes.",
+            )
+
+        try:
+            result = compare_sequences_with_trace(
+                payload,
+                limits=cfg_limits,
+                visual_limits=cfg_visual_limits,
+            )
+            return JSONResponse(status_code=200, content=result)
+        except ThreatAlignError as exc:
+            return JSONResponse(status_code=exc.http_status, content=exc.to_payload())
+        except Exception:
+            return _error_response(
+                status_code=500,
+                code="internal_error",
+                message="Erro interno inesperado ao processar o laboratório visual.",
+            )
+        finally:
+            admission_lock.release()
+
+    @application.post("/align/report")
+    async def align_report_endpoint(
+        request: Request,
+        report_format: str = Query(default="json", alias="format"),
+    ) -> Response:
+        if report_format not in ("json", "markdown"):
+            return _error_response(
+                status_code=422,
+                code="invalid_request",
+                message="O formato do relatório deve ser 'json' ou 'markdown'.",
+                field="format",
+            )
+
+        payload, err_response = await _read_json_payload(request)
+        if err_response is not None:
+            return err_response
+
+        if not admission_lock.acquire(blocking=False):
+            return _error_response(
+                status_code=503,
+                code="comparison_busy",
+                message="Já existe uma comparação em andamento. Tente novamente em instantes.",
+            )
+
+        try:
+            report = export_comparison_report(payload, limits=cfg_limits)
+            headers = {"X-ThreatAlign-Report-Version": REPORT_SCHEMA_VERSION}
+            if report_format == "markdown":
+                md = render_report_markdown(report)
+                headers["Content-Disposition"] = 'attachment; filename="threatalign-report.md"'
+                return PlainTextResponse(
+                    status_code=200,
+                    content=md,
+                    media_type="text/markdown; charset=utf-8",
+                    headers=headers,
+                )
+            # Nunca entregar um relatório que o próprio replay recusaria por tamanho.
+            if serialized_report_size(report) > max_report_bytes:
+                return _error_response(
+                    status_code=413,
+                    code="report_limit_exceeded",
+                    message=(
+                        f"O relatório excede o limite de {max_report_bytes} bytes aceito na "
+                        "reexecução. Reduza o tamanho dos recortes."
+                    ),
+                    details={"limit": max_report_bytes},
+                )
+            return JSONResponse(status_code=200, content=report, headers=headers)
+        except ThreatAlignError as exc:
+            return JSONResponse(status_code=exc.http_status, content=exc.to_payload())
+        except Exception:
+            return _error_response(
+                status_code=500,
+                code="internal_error",
+                message="Erro interno inesperado ao gerar o relatório.",
+            )
+        finally:
+            admission_lock.release()
+
+    @application.post("/align/report/replay")
+    async def align_report_replay_endpoint(request: Request) -> JSONResponse:
+        payload, err_response = await _read_json_payload(request, max_report_bytes)
+        if err_response is not None:
+            return err_response
+
+        if not admission_lock.acquire(blocking=False):
+            return _error_response(
+                status_code=503,
+                code="comparison_busy",
+                message="Já existe uma comparação em andamento. Tente novamente em instantes.",
+            )
+
+        try:
+            verification = replay_comparison_report(payload, limits=cfg_limits)
+            return JSONResponse(status_code=200, content=verification)
+        except ThreatAlignError as exc:
+            return JSONResponse(status_code=exc.http_status, content=exc.to_payload())
+        except Exception:
+            return _error_response(
+                status_code=500,
+                code="internal_error",
+                message="Erro interno inesperado ao reexecutar o relatório.",
             )
         finally:
             admission_lock.release()

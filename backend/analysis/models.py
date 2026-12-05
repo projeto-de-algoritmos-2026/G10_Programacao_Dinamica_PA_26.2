@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
-InputFormat = Literal["text", "json"]
+InputFormat = Literal["text", "json", "pe"]
 NormalizationMode = Literal["literal", "operand_types", "opcode"]
 OperandType = Literal["REG", "IMM", "MEM"]
 
@@ -20,7 +20,7 @@ class CanonicalInstruction:
 
     index: int
     original: str
-    source_position: dict[str, int]
+    source_position: dict[str, int] | None
     prefix: str | None
     mnemonic: str
     operands: tuple[str, ...]
@@ -34,7 +34,7 @@ class NormalizedInstruction:
     index: int
     original: str
     token: str
-    source_position: dict[str, int]
+    source_position: dict[str, int] | None
     address: str | None = None
     operand_types: tuple[OperandType, ...] | None = None
 
@@ -47,6 +47,7 @@ class CanonicalSequence:
     dialect: str
     sha256: str
     instructions: tuple[CanonicalInstruction, ...]
+    provenance: dict[str, Any] | None = None
 
     @property
     def length(self) -> int:

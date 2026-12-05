@@ -1,0 +1,63 @@
+{
+  "description": "Fixtures PE32+ x86-64 benignas e inertes para a TA-14.",
+  "fixtures": {
+    "linear_fold_v1": {
+      "file": "linear_fold_v1.pe.bin",
+      "format": "pe",
+      "architecture": "x86-64",
+      "file_size": 2048,
+      "file_sha256": "f994f684b3c369c0d14719bcbeb5467c6b7fad83ada8c8ff7de67aeb80b91492",
+      "file_mode": "0o644",
+      "image_base": "0x140000000",
+      "sections": [
+        {
+          "name": ".text",
+          "byte_count": 52,
+          "region_sha256": "8c77e5dcbcc4736965e09b543179087a5a3ddd6451b5b0f1678b3d43e8403559",
+          "executable": true
+        },
+        {
+          "name": ".rdata",
+          "byte_count": 36,
+          "region_sha256": "27da7f4638846ea01f6b6654425963d51e09ce01a08c6586adfb1b68c0db01f0",
+          "executable": false
+        },
+        {
+          "name": ".altcode",
+          "byte_count": 9,
+          "region_sha256": "c213f161c66f6a03d0173d0cf4de570c6c9215702e77353e56ca4b06dab15c7c",
+          "executable": true
+        }
+      ]
+    },
+    "linear_fold_v2": {
+      "file": "linear_fold_v2.pe.bin",
+      "format": "pe",
+      "architecture": "x86-64",
+      "file_size": 2048,
+      "file_sha256": "162f5b867b9bcea511252ae0e780b179f70f3e4f69d3fc6039d97fd9e5fec8be",
+      "file_mode": "0o644",
+      "image_base": "0x140000000",
+      "sections": [
+        {
+          "name": ".text",
+          "byte_count": 58,
+          "region_sha256": "6fe31e5e8011487b03ce7b33cd17bc9f45d5f11f47de741a410a7a80d2341c86",
+          "executable": true
+        },
+        {
+          "name": ".rdata",
+          "byte_count": 36,
+          "region_sha256": "b0b7d7719815157840dda3f4bccd69fa88416fbe134bb5cea09cc83ad7ce97e0",
+          "executable": false
+        },
+        {
+          "name": ".altcode",
+          "byte_count": 9,
+          "region_sha256": "c213f161c66f6a03d0173d0cf4de570c6c9215702e77353e56ca4b06dab15c7c",
+          "executable": true
+        }
+      ]
+    }
+  }
+}

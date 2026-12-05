@@ -155,7 +155,7 @@ def _serialize_input_side(
     seq: CanonicalSequence,
     normalized: tuple[NormalizedInstruction, ...],
 ) -> dict[str, Any]:
-    return {
+    side_dict: dict[str, Any] = {
         "format": seq.format,
         "dialect": seq.dialect,
         "sha256": seq.sha256,
@@ -165,12 +165,19 @@ def _serialize_input_side(
                 "index": inst.index,
                 "original": inst.original,
                 "token": inst.token,
-                "source_position": dict(inst.source_position),
+                "source_position": (
+                    dict(inst.source_position)
+                    if inst.source_position is not None
+                    else None
+                ),
                 "address": inst.address,
             }
             for inst in normalized
         ],
     }
+    if seq.provenance is not None:
+        side_dict["provenance"] = dict(seq.provenance)
+    return side_dict
 
 
 def _compute_metrics(result: AlignmentResult, n: int, m: int) -> dict[str, Any]:
@@ -388,6 +395,59 @@ def _serialize_visual_lab(
     }
 
 
+def compare_canonical_sequences(
+    seq_a: CanonicalSequence,
+    seq_b: CanonicalSequence,
+    *,
+    algorithm: str,
+    normalization: str,
+    scoring: ScoringConfig = DEFAULT_SCORING,
+    limits: ComparisonLimits | None = None,
+) -> dict[str, Any]:
+    """Executa orçamento, normalização, núcleo e métricas sobre duas sequências canônicas."""
+    cfg_limits = DEFAULT_LIMITS if limits is None else limits
+
+    if not isinstance(algorithm, str) or algorithm not in _ALLOWED_ALGORITHMS:
+        raise ThreatAlignError(
+            code="invalid_request",
+            message="O algoritmo deve ser 'needleman_wunsch' ou 'smith_waterman'.",
+            field="algorithm",
+        )
+    if not isinstance(normalization, str) or normalization not in _ALLOWED_NORMALIZATIONS:
+        raise ThreatAlignError(
+            code="invalid_request",
+            message="A normalização deve ser 'literal', 'operand_types' ou 'opcode'.",
+            field="normalization",
+        )
+
+    # Verificação do teto de células ANTES da normalização e alocação da matriz.
+    _enforce_cell_limit(seq_a.length, seq_b.length, cfg_limits.max_cells)
+
+    norm_a = normalize_sequence(seq_a, normalization, side="a")  # type: ignore[arg-type]
+    norm_b = normalize_sequence(seq_b, normalization, side="b")  # type: ignore[arg-type]
+
+    tokens_a = tuple(inst.token for inst in norm_a)
+    tokens_b = tuple(inst.token for inst in norm_b)
+
+    t0 = time.perf_counter()
+    if algorithm == "needleman_wunsch":
+        result = align_global(tokens_a, tokens_b, scoring)
+    else:
+        result = align_local(tokens_a, tokens_b, scoring)
+    elapsed_ms = max(0.0, (time.perf_counter() - t0) * 1000.0)
+
+    return _build_comparison_response(
+        result=result,
+        seq_a=seq_a,
+        seq_b=seq_b,
+        norm_a=norm_a,
+        norm_b=norm_b,
+        normalization=normalization,
+        scoring=scoring,
+        elapsed_ms=elapsed_ms,
+    )
+
+
 def compare_sequences(
     payload: Any,
     *,
@@ -420,31 +480,13 @@ def compare_sequences(
         max_instruction_bytes=cfg_limits.max_instruction_bytes,
     )
 
-    # Verificação do teto de células ANTES da normalização e alocação da matriz.
-    _enforce_cell_limit(seq_a.length, seq_b.length, cfg_limits.max_cells)
-
-    norm_a = normalize_sequence(seq_a, normalization, side="a")  # type: ignore[arg-type]
-    norm_b = normalize_sequence(seq_b, normalization, side="b")  # type: ignore[arg-type]
-
-    tokens_a = tuple(inst.token for inst in norm_a)
-    tokens_b = tuple(inst.token for inst in norm_b)
-
-    t0 = time.perf_counter()
-    if algorithm == "needleman_wunsch":
-        result = align_global(tokens_a, tokens_b, scoring)
-    else:
-        result = align_local(tokens_a, tokens_b, scoring)
-    elapsed_ms = max(0.0, (time.perf_counter() - t0) * 1000.0)
-
-    return _build_comparison_response(
-        result=result,
-        seq_a=seq_a,
-        seq_b=seq_b,
-        norm_a=norm_a,
-        norm_b=norm_b,
+    return compare_canonical_sequences(
+        seq_a,
+        seq_b,
+        algorithm=algorithm,
         normalization=normalization,
         scoring=scoring,
-        elapsed_ms=elapsed_ms,
+        limits=cfg_limits,
     )
 
 

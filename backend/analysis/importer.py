@@ -41,7 +41,7 @@ def _split_operands(
     operands_raw: str,
     *,
     field: str,
-    source_position: dict[str, int],
+    source_position: dict[str, int] | None,
 ) -> tuple[str, ...]:
     """Separa operandos por vírgulas externas, validando balanceamento de colchetes."""
     parts: list[str] = []
@@ -101,7 +101,8 @@ def parse_instruction(
     *,
     index: int,
     field: str,
-    source_position: dict[str, int],
+    source_position: dict[str, int] | None,
+    address: str | None = None,
 ) -> CanonicalInstruction:
     """Valida a gramática textual Intel x86-64 e cria o registro canônico."""
     code_part = _strip_comment(original)
@@ -158,7 +159,7 @@ def parse_instruction(
         prefix=prefix,
         mnemonic=mnemonic_raw.upper(),
         operands=operands,
-        address=None,
+        address=address,
     )
 
 

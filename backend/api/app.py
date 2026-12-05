@@ -12,6 +12,13 @@ from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from backend.analysis.errors import ThreatAlignError
+from backend.analysis.pe_adapter import (
+    DEFAULT_PE_LIMITS,
+    PEWorkerLimits,
+    compare_pe_binaries,
+    decode_base64_pe,
+    inspect_pe_binary,
+)
 from backend.analysis.report import (
     REPORT_BODY_FACTOR,
     REPORT_SCHEMA_VERSION,
@@ -67,6 +74,7 @@ def create_app(
     *,
     limits: ComparisonLimits | None = None,
     visual_limits: VisualLabLimits | None = None,
+    pe_limits: PEWorkerLimits | None = None,
     max_body_bytes: int = DEFAULT_MAX_BODY_BYTES,
     frontend_dir: Path | None = DEFAULT_FRONTEND_DIR,
 ) -> FastAPI:
@@ -75,6 +83,7 @@ def create_app(
     cfg_visual_limits = (
         DEFAULT_VISUAL_LAB_LIMITS if visual_limits is None else visual_limits
     )
+    cfg_pe_limits = DEFAULT_PE_LIMITS if pe_limits is None else pe_limits
     admission_lock = threading.Lock()
     max_report_bytes = max_body_bytes * REPORT_BODY_FACTOR
 
@@ -86,6 +95,7 @@ def create_app(
     application.state.admission_lock = admission_lock
     application.state.limits = cfg_limits
     application.state.visual_limits = cfg_visual_limits
+    application.state.pe_limits = cfg_pe_limits
     application.state.max_body_bytes = max_body_bytes
 
     async def _read_json_payload(
@@ -292,6 +302,83 @@ def create_app(
                 status_code=500,
                 code="internal_error",
                 message="Erro interno inesperado ao reexecutar o relatório.",
+            )
+        finally:
+            admission_lock.release()
+
+    @application.post("/inspect/pe")
+    async def inspect_pe_endpoint(request: Request) -> JSONResponse:
+        payload, err_response = await _read_json_payload(request)
+        if err_response is not None:
+            return err_response
+
+        if not isinstance(payload, dict) or set(payload.keys()) - {"content_base64"}:
+            return _error_response(
+                status_code=422,
+                code="invalid_request",
+                message="O corpo deve ser um objeto JSON contendo apenas 'content_base64'.",
+            )
+        if "content_base64" not in payload:
+            return _error_response(
+                status_code=422,
+                code="invalid_request",
+                message="Campo obrigatório ausente: 'content_base64'.",
+                field="content_base64",
+            )
+
+        if not admission_lock.acquire(blocking=False):
+            return _error_response(
+                status_code=503,
+                code="comparison_busy",
+                message="Já existe uma operação em andamento. Tente novamente em instantes.",
+            )
+
+        try:
+            pe_bytes = decode_base64_pe(payload["content_base64"], field="content_base64")
+            result = inspect_pe_binary(
+                pe_bytes,
+                limits=cfg_pe_limits,
+                field="content_base64",
+            )
+            return JSONResponse(status_code=200, content=result)
+        except ThreatAlignError as exc:
+            return JSONResponse(status_code=exc.http_status, content=exc.to_payload())
+        except Exception:
+            return _error_response(
+                status_code=500,
+                code="internal_error",
+                message="Erro interno inesperado ao inspecionar o binário PE.",
+            )
+        finally:
+            admission_lock.release()
+
+    @application.post("/align/pe")
+    async def align_pe_endpoint(request: Request) -> JSONResponse:
+        payload, err_response = await _read_json_payload(request)
+        if err_response is not None:
+            return err_response
+
+        if not admission_lock.acquire(blocking=False):
+            return _error_response(
+                status_code=503,
+                code="comparison_busy",
+                message="Já existe uma comparação em andamento. Tente novamente em instantes.",
+            )
+
+        try:
+            result = compare_pe_binaries(
+                payload,
+                limits=cfg_limits,
+                pe_limits=cfg_pe_limits,
+            )
+            return JSONResponse(status_code=200, content=result)
+        except ThreatAlignError as exc:
+            return JSONResponse(status_code=exc.http_status, content=exc.to_payload())
+        except Exception:
+            return _error_response(
+                status_code=500,
+                code="internal_error",
+                message="Erro interno inesperado ao comparar binários PE.",
             )
         finally:
             admission_lock.release()

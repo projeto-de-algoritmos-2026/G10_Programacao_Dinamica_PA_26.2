@@ -31,3 +31,28 @@ jobs:
           name: junit-${{ github.sha }}-${{ github.run_attempt }}
           path: junit.xml
           if-no-files-found: error
+
+  pytest-pe:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12.10'
+      - name: Instalar dependências fixadas e extra nativo (Capstone)
+        run: |
+          python -m pip install -r .github/requirements-test.txt capstone==5.0.9
+          python -m pip check
+      - name: Executar suíte PE x86-64 (TA-14)
+        env:
+          THREATALIGN_REQUIRE_NATIVE_PE: "1"
+        run: python -m pytest backend/tests/test_pe_adapter.py --junitxml=junit-pe.xml
+      - name: Publicar relatório JUnit PE
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-pe-${{ github.sha }}-${{ github.run_attempt }}
+          path: junit-pe.xml
+          if-no-files-found: error

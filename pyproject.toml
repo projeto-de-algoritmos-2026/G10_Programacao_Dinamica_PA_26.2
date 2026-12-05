@@ -19,6 +19,9 @@ dev = [
     "httpx>=0.27",
     "pytest>=8.0",
 ]
+native = [
+    "capstone>=5.0",
+]
 
 [tool.setuptools.packages.find]
 include = ["backend*"]

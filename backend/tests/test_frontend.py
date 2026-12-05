@@ -14,6 +14,7 @@ from backend.api import create_app
 
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
 LAB_RACE_HARNESS = Path(__file__).parent / "js" / "lab_race_harness.js"
+BATCH_HARNESS = Path(__file__).parent / "js" / "batch_harness.js"
 
 
 def test_frontend_assets_served_on_same_origin() -> None:
@@ -41,6 +42,8 @@ def test_frontend_assets_served_on_same_origin() -> None:
         'id="lab-matrix-table"',
         'id="lab-steps-list"',
         'id="btn-lab-toggle-alg"',
+        'id="batch-input"',
+        'id="batch-table"',
         'id="btn-export-json"',
         'id="btn-export-md"',
     ):
@@ -98,3 +101,51 @@ def test_frontend_blocks_new_comparison_while_trace_is_pending(tmp_path: Path) -
     assert seen["algorithmWhilePending"] == "needleman_wunsch"
     assert seen["toggleDisabledAfter"] is False
     assert seen["requestsAfter"] == ["/align", "/align/trace", "/align"]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js indisponível")
+def test_frontend_heatmap_opens_the_compared_alignment(tmp_path: Path) -> None:
+    client = TestClient(create_app())
+    sequences = [
+        {"label": "v1", "format": "text", "content": "PUSH RBP\nRET"},
+        {"label": "v2", "format": "json", "content": ["PUSH RBP", "NOP", "RET"]},
+    ]
+    batch = {"sequences": sequences, "algorithm": "smith_waterman", "normalization": "opcode"}
+    pair = {
+        "a": {"format": "text", "content": "PUSH RBP\nRET"},
+        "b": {"format": "json", "content": ["PUSH RBP", "NOP", "RET"]},
+        "algorithm": "smith_waterman",
+        "normalization": "opcode",
+    }
+    bodies = tmp_path / "bodies.json"
+    bodies.write_text(
+        json.dumps(
+            {
+                "sequences": sequences,
+                "/align/batch": client.post("/align/batch", json=batch).json(),
+                "/align": client.post("/align", json=pair).json(),
+                "/align/trace": client.post("/align/trace", json=pair).json(),
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    run = subprocess.run(
+        ["node", str(BATCH_HARNESS), str(FRONTEND_DIR / "app.js"), str(bodies)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+        check=True,
+    )
+    seen = json.loads(run.stdout)
+
+    assert seen["batch"]["url"] == "/align/batch"
+    assert seen["batch"]["body"]["sequences"] == sequences
+    # Duas células fora da diagonal, ambas do único par.
+    assert seen["cells"][:2] == [seen["cells"][0]] * 2
+    opened = seen["opened"]["body"]
+    assert opened["a"] == pair["a"]
+    assert opened["b"]["format"] == "json"
+    assert opened["b"]["content"] == pair["b"]["content"]
+    assert (opened["algorithm"], opened["normalization"]) == ("smith_waterman", "opcode")

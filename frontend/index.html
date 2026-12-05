@@ -269,6 +269,35 @@
         </div>
       </article>
     </section>
+
+    <section id="batch-panel" class="panel batch-panel" aria-labelledby="batch-title">
+      <div class="panel-header">
+        <h2 id="batch-title">Matriz de similaridade em lote</h2>
+        <div class="panel-controls">
+          <button id="btn-batch-example" type="button" class="btn-chip">Carregar exemplo</button>
+          <label class="btn-file">
+            Carregar arquivos
+            <input id="batch-files" type="file" accept=".txt,.asm,.s,.json" multiple />
+          </label>
+        </div>
+      </div>
+      <textarea
+        id="batch-input"
+        rows="8"
+        spellcheck="false"
+        aria-label="Sequências do lote em JSON"
+        placeholder='[{"label": "v1", "format": "text", "content": "PUSH RBP\nRET"}, ...]'
+      ></textarea>
+      <p class="muted">
+        De 2 a 8 sequências. Usa o algoritmo, a normalização e a pontuação do formulário acima.
+        Cada célula mostra 2 × correspondências / (n + m); clique para abrir o alinhamento.
+      </p>
+      <button id="btn-batch-run" type="button" class="btn-primary">Comparar lote</button>
+      <p id="batch-notice" class="batch-notice" role="status" aria-live="polite"></p>
+      <div class="table-wrap">
+        <table id="batch-table" class="batch-table"></table>
+      </div>
+    </section>
   </main>
 
   <script src="app.js" defer></script>

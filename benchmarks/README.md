@@ -17,6 +17,22 @@ O benchmark usa a biblioteca padrão e roda em Windows e Linux. Use `--condition
 - A rodada de memória executa uma única chamada em um novo processo por cenário e algoritmo. A leitura anterior à chamada registra o pico acumulado após os imports e a preparação dos tokens. A leitura posterior é o pico absoluto do processo, que inclui o interpretador, os tokens e as páginas residentes usadas pelo núcleo. Em Windows, o contador é `PeakWorkingSetSize` em bytes. Em Linux, o benchmark lê `VmHWM` de `/proc/self/status` e converte KiB para bytes. Esse contador acompanha o espaço de memória do worker após o `exec`. [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters) · [Documentação do kernel Linux](https://docs.kernel.org/filesystems/proc.html)
 - `boundaries.csv` registra os resultados do serviço textual com as cotas padrão. O Pytest cobre também a rota HTTP e verifica que a recusa ocorre antes da normalização e da chamada ao núcleo.
 
+## Séries automatizadas (TA-16)
+
+`--series` coleta séries de crescimento nos mesmos quatro arquivos (`samples.csv`, `summary.csv`, `boundaries.csv` e `metadata.json`), com o nome da série registrado nos metadados:
+
+```sh
+python -m benchmarks.run_alignment --output benchmarks/series --series all
+```
+
+| Série | Cenários |
+| --- | --- |
+| `p0` (padrão) | Os cenários da rodada de referência da TA-08 |
+| `square` | 32, 64, 128, 256, 384 e 499 tokens em cada lado |
+| `rectangular` | 16 tokens contra 128, 256, 512, 1.024 e 2.000 |
+
+Com mais de uma série, cada uma é gravada em um subdiretório de `--output`; com uma só, direto em `--output`. As séries medem o núcleo, não o endpoint de lote. A coleta cria os subdiretórios no repositório, então `git_status_at_start` das séries seguintes lista as anteriores.
+
 ## Rodada de referência
 
 A coleta de 30/11/2026 usou o commit `4a5215af998d9628c7858a810f0ba9496b592229` em uma worktree limpa, Windows 11 Pro x86-64 (build 26300), Ryzen 5 3550H (4 núcleos, 8 CPUs lógicas), 21,9 GiB de RAM visível e CPython 3.12.10 x86-64. O host estava no plano de energia Alto desempenho, com Docker Desktop ativo. Duas observações pontuais de CPU global com `psutil.cpu_percent(interval=2)` indicaram 100,0% antes e 99,7% depois da rodada. Os metadados registram as leituras transcritas da saída do terminal, com `null` para os horários individuais. Os horários de início e fim registrados são os da rodada do benchmark. A coleta foi feita sem afinidade de CPU definida. [Metadados e comando](ta08/metadata.json)

@@ -671,3 +671,39 @@ textarea:focus {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+.batch-panel {
+  margin-top: 1.5rem;
+}
+
+.batch-panel textarea {
+  width: 100%;
+  margin-bottom: 0.5rem;
+}
+
+.batch-notice {
+  font-family: var(--mono);
+  color: var(--muted);
+}
+
+.batch-table th,
+.batch-table td {
+  padding: 0.25rem;
+  text-align: center;
+  font-family: var(--mono);
+}
+
+.batch-cell {
+  min-width: 5rem;
+  padding: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.batch-cell:hover,
+.batch-cell:focus-visible {
+  outline: 2px solid var(--accent);
+}

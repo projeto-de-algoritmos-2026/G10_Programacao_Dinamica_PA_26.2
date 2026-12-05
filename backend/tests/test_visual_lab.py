@@ -16,7 +16,7 @@ from backend.algorithms import (
     align_local,
     align_local_with_trace,
 )
-from backend.analysis import VisualLabLimits
+from backend.analysis import ComparisonLimits, VisualLabLimits
 from backend.analysis import service as service_module
 from backend.api import create_app
 
@@ -260,3 +260,25 @@ def test_visual_lab_endpoint_transport_and_admission_controls() -> None:
     assert r200.status_code == 200
     assert r200.json()["visual_lab"]["matrix"] == [[0, -2], [-2, 2]]
 
+
+
+@pytest.mark.parametrize(
+    ("limits", "code"),
+    [
+        (ComparisonLimits(max_instructions=1), "instruction_count_limit_exceeded"),
+        (ComparisonLimits(max_cells=4), "cell_limit_exceeded"),
+        (ComparisonLimits(max_instruction_bytes=2), "instruction_size_limit_exceeded"),
+    ],
+)
+def test_trace_applies_application_quotas_like_align(
+    limits: ComparisonLimits, code: str
+) -> None:
+    client = TestClient(create_app(limits=limits))
+    request = _opcode_request(["NOP", "RET"], ["NOP"])
+
+    align = client.post("/align", json=request)
+    trace = client.post("/align/trace", json=request)
+
+    assert align.status_code == trace.status_code == 422
+    assert align.json()["error"]["code"] == code
+    assert trace.json() == align.json()

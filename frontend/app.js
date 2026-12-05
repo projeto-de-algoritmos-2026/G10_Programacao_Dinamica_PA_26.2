@@ -120,6 +120,9 @@ const DIRECTION_LABELS = {
   left: "esquerda (lacuna em A)",
 };
 
+// Uma comparação por vez: respostas de pedidos antigos não podem sobrescrever a tela.
+let comparisonPending = false;
+
 const labState = {
   data: null,
   activeStepIndex: null, // null = caminho completo; 0..K-1 = passo selecionado
@@ -599,6 +602,9 @@ async function fetchVisualLab(payload) {
 
 async function handleSubmit(event) {
   event.preventDefault();
+  if (comparisonPending) {
+    return;
+  }
   clearError();
 
   let payload;
@@ -619,7 +625,9 @@ async function handleSubmit(event) {
     return;
   }
 
+  comparisonPending = true;
   el.btnCompare.disabled = true;
+  el.btnLabToggleAlg.disabled = true;
   try {
     const response = await fetch("/align", {
       method: "POST",
@@ -642,7 +650,9 @@ async function handleSubmit(event) {
       details: {},
     });
   } finally {
+    comparisonPending = false;
     el.btnCompare.disabled = false;
+    el.btnLabToggleAlg.disabled = false;
   }
 }
 
@@ -704,6 +714,9 @@ el.btnStepAll.addEventListener("click", () => {
 });
 
 el.btnLabToggleAlg.addEventListener("click", () => {
+  if (comparisonPending) {
+    return;
+  }
   el.algorithm.value =
     el.algorithm.value === "needleman_wunsch"
       ? "smith_waterman"

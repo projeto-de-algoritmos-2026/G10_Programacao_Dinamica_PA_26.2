@@ -184,6 +184,7 @@ def create_app(
         try:
             result = compare_sequences_with_trace(
                 payload,
+                limits=cfg_limits,
                 visual_limits=cfg_visual_limits,
             )
             return JSONResponse(status_code=200, content=result)

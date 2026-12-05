@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import json
+import shutil
+import subprocess
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.api import create_app
 
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
+LAB_RACE_HARNESS = Path(__file__).parent / "js" / "lab_race_harness.js"
 
 
 def test_frontend_assets_served_on_same_origin() -> None:
@@ -54,3 +59,40 @@ def test_frontend_renders_text_safely_without_innerhtml() -> None:
     assert "outerHTML" not in js_source
     assert "insertAdjacentHTML" not in js_source
     assert "textContent" in js_source
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js indisponível")
+def test_frontend_blocks_new_comparison_while_trace_is_pending(tmp_path: Path) -> None:
+    client = TestClient(create_app())
+    payload = {
+        "a": {"format": "text", "content": "NOP"},
+        "b": {"format": "text", "content": "RET"},
+        "algorithm": "needleman_wunsch",
+        "normalization": "opcode",
+    }
+    bodies = tmp_path / "bodies.json"
+    bodies.write_text(
+        json.dumps(
+            {
+                "align": client.post("/align", json=payload).json(),
+                "trace": client.post("/align/trace", json=payload).json(),
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    run = subprocess.run(
+        ["node", str(LAB_RACE_HARNESS), str(FRONTEND_DIR / "app.js"), str(bodies)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+        check=True,
+    )
+    seen = json.loads(run.stdout)
+
+    assert seen["toggleDisabledWhilePending"] is True
+    assert seen["requestsWhilePending"] == ["/align", "/align/trace"]
+    assert seen["algorithmWhilePending"] == "needleman_wunsch"
+    assert seen["toggleDisabledAfter"] is False
+    assert seen["requestsAfter"] == ["/align", "/align/trace", "/align"]

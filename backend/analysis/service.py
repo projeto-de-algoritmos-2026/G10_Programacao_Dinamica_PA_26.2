@@ -260,6 +260,25 @@ def _validate_request_envelope(
     return fmt_a, content_a, fmt_b, content_b, algorithm, normalization, scoring
 
 
+def _enforce_cell_limit(n: int, m: int, max_cells: int) -> None:
+    cells_needed = (n + 1) * (m + 1)
+    if cells_needed > max_cells:
+        raise ThreatAlignError(
+            code="cell_limit_exceeded",
+            message=(
+                f"A matriz solicitada exige {cells_needed} células ({n} x {m} instruções), "
+                f"acima do limite de {max_cells}. Reduza o tamanho de um ou ambos os recortes."
+            ),
+            field=None,
+            details={
+                "requested": cells_needed,
+                "limit": max_cells,
+                "n": n,
+                "m": m,
+            },
+        )
+
+
 def _build_comparison_response(
     *,
     result: AlignmentResult,
@@ -402,24 +421,7 @@ def compare_sequences(
     )
 
     # Verificação do teto de células ANTES da normalização e alocação da matriz.
-    n = seq_a.length
-    m = seq_b.length
-    cells_needed = (n + 1) * (m + 1)
-    if cells_needed > cfg_limits.max_cells:
-        raise ThreatAlignError(
-            code="cell_limit_exceeded",
-            message=(
-                f"A matriz solicitada exige {cells_needed} células ({n} x {m} instruções), "
-                f"acima do limite de {cfg_limits.max_cells}. Reduza o tamanho de um ou ambos os recortes."
-            ),
-            field=None,
-            details={
-                "requested": cells_needed,
-                "limit": cfg_limits.max_cells,
-                "n": n,
-                "m": m,
-            },
-        )
+    _enforce_cell_limit(seq_a.length, seq_b.length, cfg_limits.max_cells)
 
     norm_a = normalize_sequence(seq_a, normalization, side="a")  # type: ignore[arg-type]
     norm_b = normalize_sequence(seq_b, normalization, side="b")  # type: ignore[arg-type]
@@ -449,9 +451,11 @@ def compare_sequences(
 def compare_sequences_with_trace(
     payload: Any,
     *,
+    limits: ComparisonLimits | None = None,
     visual_limits: VisualLabLimits | None = None,
 ) -> dict[str, Any]:
     """Executa comparação para o laboratório visual com matriz DP e passos do traceback."""
+    cfg_limits = DEFAULT_LIMITS if limits is None else limits
     cfg_visual = DEFAULT_VISUAL_LAB_LIMITS if visual_limits is None else visual_limits
     (
         fmt_a,
@@ -463,23 +467,28 @@ def compare_sequences_with_trace(
         scoring,
     ) = _validate_request_envelope(payload)
 
+    max_instruction_bytes = min(
+        cfg_limits.max_instruction_bytes, cfg_visual.max_instruction_bytes
+    )
     seq_a = import_sequence(
         side="a",
         fmt=fmt_a,  # type: ignore[arg-type]
         content=content_a,
-        max_instructions=DEFAULT_MAX_INSTRUCTIONS,
-        max_instruction_bytes=cfg_visual.max_instruction_bytes,
+        max_instructions=cfg_limits.max_instructions,
+        max_instruction_bytes=max_instruction_bytes,
     )
     seq_b = import_sequence(
         side="b",
         fmt=fmt_b,  # type: ignore[arg-type]
         content=content_b,
-        max_instructions=DEFAULT_MAX_INSTRUCTIONS,
-        max_instruction_bytes=cfg_visual.max_instruction_bytes,
+        max_instructions=cfg_limits.max_instructions,
+        max_instruction_bytes=max_instruction_bytes,
     )
 
     n = seq_a.length
     m = seq_b.length
+    # A cota da aplicação vale primeiro: o erro é o mesmo que /align devolveria.
+    _enforce_cell_limit(n, m, cfg_limits.max_cells)
     cells_needed = (n + 1) * (m + 1)
     if (
         n > cfg_visual.max_instructions_per_side

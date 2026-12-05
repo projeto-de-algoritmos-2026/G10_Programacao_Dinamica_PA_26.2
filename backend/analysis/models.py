@@ -10,6 +10,8 @@ NormalizationMode = Literal["literal", "operand_types", "opcode"]
 OperandType = Literal["REG", "IMM", "MEM"]
 
 DIALECT_X86_64_INTEL = "x86-64-intel"
+DIALECT_AARCH64_GNU = "aarch64-gnu"
+SUPPORTED_DIALECTS = (DIALECT_X86_64_INTEL, DIALECT_AARCH64_GNU)
 DEFAULT_MAX_INSTRUCTIONS = 2000
 DEFAULT_MAX_INSTRUCTION_BYTES = 256
 

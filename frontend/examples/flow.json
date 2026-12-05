@@ -1,0 +1,12 @@
+{
+  "start": "0x100",
+  "end": "0x10e",
+  "instructions": [
+    {"address": "0x100", "size": 2, "instruction": "TEST EAX, EAX"},
+    {"address": "0x102", "size": 2, "instruction": "JZ 0x108"},
+    {"address": "0x104", "size": 2, "instruction": "XOR EAX, EAX"},
+    {"address": "0x106", "size": 2, "instruction": "JMP 0x10d"},
+    {"address": "0x108", "size": 5, "instruction": "MOV EAX, 1"},
+    {"address": "0x10d", "size": 1, "instruction": "RET"}
+  ]
+}

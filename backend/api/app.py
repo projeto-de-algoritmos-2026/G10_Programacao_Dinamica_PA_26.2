@@ -12,6 +12,13 @@ from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from backend.analysis.batch import DEFAULT_BATCH_LIMITS, BatchLimits, compare_batch
+from backend.analysis.catalog import (
+    CATALOG_SCHEMA_VERSION,
+    DEFAULT_CATALOG_PATH,
+    list_fixtures,
+    load_fixture,
+)
+from backend.analysis.control_flow import GraphLimits, build_control_flow
 from backend.analysis.errors import ThreatAlignError
 from backend.analysis.pe_adapter import (
     DEFAULT_PE_LIMITS,
@@ -77,6 +84,8 @@ def create_app(
     visual_limits: VisualLabLimits | None = None,
     pe_limits: PEWorkerLimits | None = None,
     batch_limits: BatchLimits | None = None,
+    catalog_path: Path = DEFAULT_CATALOG_PATH,
+    graph_limits: GraphLimits = GraphLimits(),
     max_body_bytes: int = DEFAULT_MAX_BODY_BYTES,
     frontend_dir: Path | None = DEFAULT_FRONTEND_DIR,
 ) -> FastAPI:
@@ -93,7 +102,7 @@ def create_app(
     application = FastAPI(
         title="ThreatAlign",
         version="1.0",
-        description="Comparação local de recortes Assembly x86-64 por programação dinâmica.",
+        description="Comparação local de recortes Assembly x86-64 e AArch64 por programação dinâmica.",
     )
     application.state.admission_lock = admission_lock
     application.state.limits = cfg_limits
@@ -164,6 +173,32 @@ def create_app(
     @application.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @application.get("/catalog")
+    def catalog_endpoint() -> JSONResponse:
+        try:
+            return JSONResponse(content={
+                "schema_version": CATALOG_SCHEMA_VERSION, "fixtures": list_fixtures(catalog_path),
+            })
+        except ThreatAlignError as exc:
+            return JSONResponse(status_code=exc.http_status, content=exc.to_payload())
+
+    @application.get("/catalog/{identifier}")
+    def catalog_fixture_endpoint(identifier: str) -> JSONResponse:
+        try:
+            return JSONResponse(content=load_fixture(identifier, catalog_path))
+        except ThreatAlignError as exc:
+            return JSONResponse(status_code=exc.http_status, content=exc.to_payload())
+
+    @application.post("/inspect/control-flow")
+    async def control_flow_endpoint(request: Request) -> JSONResponse:
+        payload, err_response = await _read_json_payload(request)
+        if err_response is not None:
+            return err_response
+        try:
+            return JSONResponse(content=build_control_flow(payload, limits=graph_limits))
+        except ThreatAlignError as exc:
+            return JSONResponse(status_code=exc.http_status, content=exc.to_payload())
 
     @application.post("/align")
     async def align_endpoint(request: Request) -> JSONResponse:

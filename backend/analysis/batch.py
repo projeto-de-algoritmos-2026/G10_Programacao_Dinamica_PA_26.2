@@ -17,9 +17,10 @@ from itertools import combinations
 from typing import Any
 
 from backend.algorithms import DEFAULT_SCORING
+from backend.analysis.clustering import cluster_matrix
 from backend.analysis.errors import ThreatAlignError
 from backend.analysis.importer import import_sequence
-from backend.analysis.models import CanonicalSequence
+from backend.analysis.models import DIALECT_X86_64_INTEL, CanonicalSequence
 from backend.analysis.normalizer import normalize_sequence
 from backend.analysis.service import (
     _ALLOWED_ALGORITHMS,
@@ -30,6 +31,7 @@ from backend.analysis.service import (
     NORMALIZATION_VERSION,
     ComparisonLimits,
     _enforce_cell_limit,
+    _ensure_same_dialect,
     _validate_scoring,
     _validate_side,
     compare_canonical_sequences,
@@ -38,7 +40,7 @@ from backend.analysis.service import (
 SIMILARITY_METRIC = {"id": "match_dice", "formula": "2 * matches / (n + m)"}
 MAX_LABEL_CHARS = 64
 
-_ALLOWED_BATCH_KEYS = frozenset({"sequences", "algorithm", "normalization", "scoring"})
+_ALLOWED_BATCH_KEYS = frozenset({"sequences", "algorithm", "normalization", "scoring", "cluster_threshold"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,11 +113,14 @@ def _import_batch(
                 f"{where}.label",
             )
         seen.add(label)
-        fmt, content = _validate_side(where, {k: v for k, v in item.items() if k != "label"})
+        fmt, content, dialect = _validate_side(where, {k: v for k, v in item.items() if k != "label"})
+        if imported:
+            _ensure_same_dialect(imported[0][1].dialect, dialect, f"{where}.dialect")
         sequence = import_sequence(
             side=where,
             fmt=fmt,  # type: ignore[arg-type]
             content=content,
+            dialect=dialect,
             max_instructions=limits.max_instructions,
             max_instruction_bytes=limits.max_instruction_bytes,
         )
@@ -136,6 +141,9 @@ def compare_batch(
     cfg_batch = DEFAULT_BATCH_LIMITS if batch_limits is None else batch_limits
 
     items = _validate_envelope(payload, cfg_batch.max_sequences)
+    threshold = payload.get("cluster_threshold")
+    if "cluster_threshold" in payload and (type(threshold) not in (int, float) or not 0 <= threshold <= 1):
+        raise _invalid("O limiar de agrupamento deve ser um número de 0 a 1.", "cluster_threshold")
     scoring = (
         _validate_scoring(payload["scoring"]) if "scoring" in payload else DEFAULT_SCORING
     )
@@ -199,7 +207,7 @@ def compare_batch(
             }
         )
 
-    return {
+    response = {
         "contract_version": CONTRACT_VERSION,
         "algorithm_version": ALGORITHM_VERSION,
         "normalization_version": NORMALIZATION_VERSION,
@@ -220,3 +228,9 @@ def compare_batch(
         "pairs": results,
         "matrix": matrix,
     }
+    dialect = sequences[0][1].dialect
+    if dialect != DIALECT_X86_64_INTEL:
+        response["dialect"] = dialect
+    if threshold is not None:
+        response["clustering"] = cluster_matrix(matrix, [label for label, _ in sequences], threshold)
+    return response

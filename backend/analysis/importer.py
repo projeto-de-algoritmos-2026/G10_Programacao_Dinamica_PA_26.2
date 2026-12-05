@@ -1,4 +1,4 @@
-"""Importação de recortes x86-64 Intel a partir de texto UTF-8 ou JSON."""
+"""Importação de recortes Assembly a partir de texto UTF-8 ou JSON."""
 
 from __future__ import annotations
 
@@ -11,7 +11,9 @@ from backend.analysis.errors import ThreatAlignError
 from backend.analysis.models import (
     DEFAULT_MAX_INSTRUCTION_BYTES,
     DEFAULT_MAX_INSTRUCTIONS,
+    DIALECT_AARCH64_GNU,
     DIALECT_X86_64_INTEL,
+    SUPPORTED_DIALECTS,
     CanonicalInstruction,
     CanonicalSequence,
     InputFormat,
@@ -19,6 +21,7 @@ from backend.analysis.models import (
 
 ALLOWED_PREFIXES = frozenset({"LOCK", "REP", "REPE", "REPZ", "REPNE", "REPNZ"})
 _MNEMONIC_RE = re.compile(r"^[A-Za-z][A-Za-z0-9]*$")
+_AARCH64_MNEMONIC_RE = re.compile(r"^[A-Za-z][A-Za-z0-9]*(?:\.[A-Za-z0-9]+)?$")
 _LINE_SPLIT_RE = re.compile(r"\r\n|\n")
 _WS_SEP_RE = re.compile(r"[ \t]+")
 
@@ -29,11 +32,13 @@ def compute_originals_sha256(originals: list[str]) -> str:
     return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
 
 
-def _strip_comment(raw: str) -> str:
-    """Remove o comentário iniciado por ';' até o fim da linha."""
+def _strip_comment(raw: str, dialect: str) -> str:
+    """Remove comentários conforme o dialeto."""
     semi = raw.find(";")
     if semi != -1:
         raw = raw[:semi]
+    if dialect == DIALECT_AARCH64_GNU:
+        raw = raw.partition("//")[0]
     return raw.strip(" \t")
 
 
@@ -103,9 +108,10 @@ def parse_instruction(
     field: str,
     source_position: dict[str, int] | None,
     address: str | None = None,
+    dialect: str = DIALECT_X86_64_INTEL,
 ) -> CanonicalInstruction:
-    """Valida a gramática textual Intel x86-64 e cria o registro canônico."""
-    code_part = _strip_comment(original)
+    """Valida a gramática textual do dialeto e cria o registro canônico."""
+    code_part = _strip_comment(original, dialect)
     if not code_part:
         raise ThreatAlignError(
             code="invalid_instruction",
@@ -120,7 +126,7 @@ def parse_instruction(
     rest = parts[1].strip(" \t") if len(parts) > 1 else ""
 
     prefix: str | None = None
-    if first_word.upper() in ALLOWED_PREFIXES and rest:
+    if dialect == DIALECT_X86_64_INTEL and first_word.upper() in ALLOWED_PREFIXES and rest:
         prefix = first_word.upper()
         rest_parts = _WS_SEP_RE.split(rest, maxsplit=1)
         mnemonic_raw = rest_parts[0]
@@ -136,7 +142,8 @@ def parse_instruction(
         mnemonic_raw = first_word
         operands_raw = rest
 
-    if not _MNEMONIC_RE.match(mnemonic_raw):
+    mnemonic_pattern = _AARCH64_MNEMONIC_RE if dialect == DIALECT_AARCH64_GNU else _MNEMONIC_RE
+    if not mnemonic_pattern.fullmatch(mnemonic_raw):
         raise ThreatAlignError(
             code="invalid_instruction",
             message=f"Mnemônico inválido: '{mnemonic_raw}'.",
@@ -168,11 +175,16 @@ def import_sequence(
     side: str,
     fmt: InputFormat,
     content: Any,
+    dialect: str = DIALECT_X86_64_INTEL,
     max_instructions: int = DEFAULT_MAX_INSTRUCTIONS,
     max_instruction_bytes: int = DEFAULT_MAX_INSTRUCTION_BYTES,
 ) -> CanonicalSequence:
     """Importa um recorte em texto UTF-8 ou JSON para o formato canônico."""
     field_name = f"{side}.content"
+    if dialect not in SUPPORTED_DIALECTS:
+        raise ThreatAlignError(
+            code="unsupported_dialect", message="Dialeto de instruções não suportado.", field=f"{side}.dialect",
+        )
     candidates: list[tuple[str, dict[str, int]]] = []
 
     if fmt == "text":
@@ -192,7 +204,7 @@ def import_sequence(
                         field=field_name,
                         source_position={"line": line_no},
                     )
-                if not _strip_comment(raw_line):
+                if not _strip_comment(raw_line, dialect):
                     continue
                 candidates.append((raw_line, {"line": line_no}))
     elif fmt == "json":
@@ -218,7 +230,7 @@ def import_sequence(
                     field=field_name,
                     source_position=pos,
                 )
-            if not _strip_comment(item):
+            if not _strip_comment(item, dialect):
                 raise ThreatAlignError(
                     code="invalid_instruction",
                     message="Elemento JSON vazio ou composto apenas por comentário.",
@@ -265,13 +277,14 @@ def import_sequence(
             index=idx,
             field=field_name,
             source_position=pos,
+            dialect=dialect,
         )
         instructions.append(parsed)
 
     sha256 = compute_originals_sha256([inst.original for inst in instructions])
     return CanonicalSequence(
         format=fmt,
-        dialect=DIALECT_X86_64_INTEL,
+        dialect=dialect,
         sha256=sha256,
         instructions=tuple(instructions),
     )

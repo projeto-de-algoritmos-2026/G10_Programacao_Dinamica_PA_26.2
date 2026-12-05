@@ -8,7 +8,8 @@
 
 | Campo | Tipo e regra |
 |---|---|
-| `a`, `b` | Objetos independentes discriminados por `format`. Cada lado contém apenas `format` e `content`. |
+| `a`, `b` | Objetos independentes discriminados por `format`. Cada lado contém `format`, `content` e, opcionalmente, `dialect`. |
+| `a.dialect`, `b.dialect` | `x86-64-intel` quando omitido. O outro valor aceito é `aarch64-gnu`. Os dois recortes precisam ter o mesmo dialeto. |
 | `a.format`, `b.format` | `text` ou `json`. |
 | `a.content`, `b.content` | Para `text`, uma string com instruções separadas por linhas LF ou CRLF. Para `json`, um array de strings, com uma instrução por elemento. `""` e `[]` são sequências vazias válidas. |
 | `algorithm` | `needleman_wunsch` ou `smith_waterman`. Obrigatório. |
@@ -17,7 +18,7 @@
 
 ### Instruções, posições e tokens
 
-O dialeto de entrada é `x86-64-intel`. Cada registro interno preserva índice no recorte, texto original da instrução, posição na fonte, mnemônico, tipos de operandos quando classificados e endereço quando disponível. O índice no recorte começa em zero e é contíguo após a importação. `source_position.line` começa em um para texto. `source_position.element_index` começa em zero para JSON.
+As regras abaixo descrevem o dialeto padrão `x86-64-intel`. Cada registro interno preserva índice no recorte, texto original da instrução, posição na fonte, mnemônico, tipos de operandos quando classificados e endereço quando disponível. O índice no recorte começa em zero e é contíguo após a importação. `source_position.line` começa em um para texto. `source_position.element_index` começa em zero para JSON.
 
 - Texto ignora linhas vazias e linhas apenas com comentários. JSON exige uma instrução por elemento e recusa elementos vazios, compostos apenas por comentários ou com quebras de linha. Em ambos os formatos, `;` inicia comentário até o fim da linha. `original` preserva a linha ou o elemento exatamente como foi fornecido, excluindo o separador de linha no formato texto.
 - O trecho antes do comentário tem um mnemônico formado por uma letra ASCII seguida por letras ou dígitos ASCII. Espaço ou tabulação separa o mnemônico dos operandos. Aceitar até um prefixo explícito da lista `LOCK`, `REP`, `REPE`, `REPZ`, `REPNE`, `REPNZ`, antes do mnemônico. Colagem de linhas de desmontagem com endereços, rótulos e diretivas exige remoção desses elementos antes da importação. A gramática descreve o recorte textual, sem validar se a instrução seria montável.
@@ -117,6 +118,8 @@ O corpo do replay aceita até 8 vezes o limite de entrada (`2 MiB` com o padrão
 
 Corpo: `{"sequences": [{"label", "format", "content"}, ...], "algorithm", "normalization", "scoring"?}`. `format`, `content`, `algorithm`, `normalization` e `scoring` seguem `POST /align`; `label` é único, não vazio e tem até 64 caracteres. Transporte (`415`, `413`, `400`) e trava de admissão (`503`) são os mesmos.
 
+Cada sequência também aceita `dialect`; todos os itens precisam usar o mesmo dialeto. Um lote AArch64 declara `dialect` na resposta. O parâmetro opcional `cluster_threshold` acrescenta `clustering` à resposta e usa a matriz já calculada.
+
 Cada par `i < j` é comparado nessa ordem pelo mesmo serviço. A diagonal não é calculada (`null`) e a metade inferior espelha a superior.
 
 **Métrica (`match_dice`):** `2 × matches / (n + m)`, a fração das instruções das duas sequências em colunas de correspondência, de 0 a 1 (`null` se ambas forem vazias). A identidade sozinha daria 100% a um trecho local mínimo; esta métrica também penaliza a baixa cobertura. Ela mede similaridade estrutural de tokens, não equivalência semântica.
@@ -129,3 +132,5 @@ Cada par `i < j` é comparado nessa ordem pelo mesmo serviço. A diagonal não �
 | Células somadas do lote | `1000000` | `batch_cell_limit_exceeded` |
 
 Todas as cotas e a normalização são verificadas antes do primeiro alinhamento. A resposta traz `metric`, `limits`, `total_cells`, `sequences` (rótulo, formato, comprimento e SHA-256), `pairs` (índices, status, escore, similaridade, identidade, coberturas e células) e `matrix`. Para inspecionar as colunas de um par, envie as duas sequências a `POST /align` na ordem `a`, `b` informada.
+
+Os contratos complementares de [catálogo, agrupamento, AArch64 e grafo](integracoes.md) fazem parte da TA-18.

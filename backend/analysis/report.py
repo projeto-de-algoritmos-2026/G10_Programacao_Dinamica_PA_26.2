@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 from datetime import datetime, timezone
 from typing import Any
 
@@ -11,6 +12,21 @@ from backend.analysis.service import ComparisonLimits, compare_sequences
 
 REPORT_SCHEMA_ID = "threatalign.comparison_report"
 REPORT_SCHEMA_VERSION = "1.0"
+
+# O relatório repete a requisição e acrescenta instruções e colunas, então é várias
+# vezes maior que a entrada aceita por /align.
+REPORT_BODY_FACTOR = 8
+
+# Comparados como um valor único, para a divergência apontar o campo inteiro.
+_ATOMIC_PATHS = frozenset(
+    {
+        "parameters.scoring",
+        "result.intervals",
+        "result.metrics",
+        "regions.a.aligned_interval",
+        "regions.b.aligned_interval",
+    }
+)
 
 REPORT_LIMITATIONS: tuple[dict[str, str], ...] = (
     {
@@ -135,6 +151,11 @@ def build_comparison_report(
     }
 
 
+def serialized_report_size(report: dict[str, Any]) -> int:
+    """Tamanho em bytes do arquivo indentado, a maior forma em que a interface o entrega."""
+    return len((json.dumps(report, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+
+
 def export_comparison_report(
     payload: Any,
     *,
@@ -222,6 +243,50 @@ def _validate_report_envelope(report: Any) -> dict[str, Any]:
     return report
 
 
+def _invalid_field(path: str) -> ThreatAlignError:
+    return ThreatAlignError(
+        code="invalid_report",
+        message=f"Campo obrigatório ausente ou inválido no relatório: '{path}'.",
+        field=path,
+    )
+
+
+def _compare_sections(
+    expected: dict[str, Any],
+    reported: dict[str, Any],
+    mismatches: list[dict[str, Any]],
+    prefix: str = "",
+) -> None:
+    """Percorre o relatório esperado: ausência é erro de esquema, diferença é divergência."""
+    for key, value in expected.items():
+        path = f"{prefix}{key}"
+        if key not in reported:
+            raise _invalid_field(path)
+        found = reported[key]
+        if isinstance(value, dict) and path not in _ATOMIC_PATHS:
+            if not isinstance(found, dict):
+                raise _invalid_field(path)
+            _compare_sections(value, found, mismatches, f"{path}.")
+        elif value != found:
+            mismatches.append({"field": path, "reported": found, "replayed": value})
+
+    for key in reported.keys() - expected.keys():
+        mismatches.append(
+            {"field": f"{prefix}{key}", "reported": reported[key], "replayed": None}
+        )
+
+
+def _canonical_records(instructions: Any, path: str) -> list[tuple[Any, ...]]:
+    if not isinstance(instructions, list) or not all(
+        isinstance(item, dict) for item in instructions
+    ):
+        raise _invalid_field(path)
+    return [
+        (item.get("index"), item.get("original"), item.get("token"), item.get("address"))
+        for item in instructions
+    ]
+
+
 def replay_comparison_report(
     report: Any,
     *,
@@ -232,103 +297,51 @@ def replay_comparison_report(
     replay_req = _extract_replay_request(validated)
     replayed = compare_sequences(replay_req, limits=limits)
 
+    expected = build_comparison_report(replay_req, replayed)
+    reported = copy.deepcopy(validated)
+
+    # Telemetria de execução: precisa existir, mas o valor varia entre execuções.
+    if not isinstance(reported.get("generated_at"), str):
+        raise _invalid_field("generated_at")
+    expected["generated_at"] = reported["generated_at"]
+    stats = reported["result"].get("algorithm_stats")
+    if not isinstance(stats, dict):
+        raise _invalid_field("result.algorithm_stats")
+    if not isinstance(stats.get("elapsed_ms"), (int, float)):
+        raise _invalid_field("result.algorithm_stats.elapsed_ms")
+    expected["result"]["algorithm_stats"]["elapsed_ms"] = stats["elapsed_ms"]
+
+    reproduction = reported.get("reproduction")
+    if not isinstance(reproduction, dict):
+        raise _invalid_field("reproduction")
+    # A requisição é a entrada da reexecução, não um resultado a conferir.
+    raw_request = reproduction.pop("request", None)
+    del expected["reproduction"]["request"]
+
+    if not isinstance(raw_request, dict):
+        # Sem o texto bruto, a entrada é reconstruída como JSON: o formato declarado só
+        # pode ser conferido entre as seções, e source_position deixa de ser comparável.
+        for side in ("a", "b"):
+            side_data = reported["inputs"].get(side)
+            if not isinstance(side_data, dict):
+                raise _invalid_field(f"inputs.{side}")
+            declared = side_data.get("format")
+            if declared not in ("text", "json"):
+                raise _invalid_field(f"inputs.{side}.format")
+            for section in (
+                expected["inputs"],
+                expected["regions"],
+                expected["reproduction"]["references"],
+            ):
+                section[side]["format"] = declared
+            for tree in (expected, reported):
+                tree["inputs"][side]["instructions"] = _canonical_records(
+                    tree["inputs"][side].get("instructions"),
+                    f"inputs.{side}.instructions",
+                )
+
     mismatches: list[dict[str, Any]] = []
-
-    def _check(field_path: str, expected: Any, actual: Any) -> None:
-        if expected != actual:
-            mismatches.append(
-                {
-                    "field": field_path,
-                    "reported": expected,
-                    "replayed": actual,
-                }
-            )
-
-    versions = validated["versions"]
-    _check("versions.contract_version", versions.get("contract_version"), replayed["contract_version"])
-    _check("versions.algorithm_version", versions.get("algorithm_version"), replayed["algorithm_version"])
-    _check(
-        "versions.normalization_version",
-        versions.get("normalization_version"),
-        replayed["normalization_version"],
-    )
-
-    params = validated["parameters"]
-    _check("parameters.algorithm", params.get("algorithm"), replayed["algorithm"])
-    _check("parameters.normalization", params.get("normalization"), replayed["normalization"])
-    _check("parameters.scoring", params.get("scoring"), replayed["scoring"])
-
-    reported_res = validated["result"]
-    _check("result.status", reported_res.get("status"), replayed["status"])
-    _check("result.score", reported_res.get("score"), replayed["score"])
-    _check("result.intervals", reported_res.get("intervals"), replayed["intervals"])
-    _check("result.metrics", reported_res.get("metrics"), replayed["metrics"])
-    _check("result.columns", reported_res.get("columns"), replayed["columns"])
-
-    rep_stats = reported_res.get("algorithm_stats")
-    if isinstance(rep_stats, dict):
-        _check(
-            "result.algorithm_stats.cells_evaluated",
-            rep_stats.get("cells_evaluated"),
-            replayed["algorithm_stats"]["cells_evaluated"],
-        )
-        _check(
-            "result.algorithm_stats.cells_allocated",
-            rep_stats.get("cells_allocated"),
-            replayed["algorithm_stats"]["cells_allocated"],
-        )
-
-    rep_inputs = validated["inputs"]
-    has_raw_request = isinstance(validated.get("reproduction"), dict) and isinstance(
-        validated["reproduction"].get("request"), dict
-    )
-    for side in ("a", "b"):
-        rep_side = rep_inputs.get(side)
-        if not isinstance(rep_side, dict):
-            _check(f"inputs.{side}", rep_side, replayed["inputs"][side])
-            continue
-        _check(f"inputs.{side}.sha256", rep_side.get("sha256"), replayed["inputs"][side]["sha256"])
-        _check(f"inputs.{side}.length", rep_side.get("length"), replayed["inputs"][side]["length"])
-        if has_raw_request:
-            _check(
-                f"inputs.{side}.instructions",
-                rep_side.get("instructions"),
-                replayed["inputs"][side]["instructions"],
-            )
-        else:
-            # Quando reconstruído a partir de registros canônicos (sem texto bruto),
-            # compara índice, original, token e endereço (source_position pode mudar de text para json).
-            rep_tokens = [
-                (inst.get("index"), inst.get("original"), inst.get("token"), inst.get("address"))
-                for inst in rep_side.get("instructions", [])
-                if isinstance(inst, dict)
-            ]
-            replayed_tokens = [
-                (inst["index"], inst["original"], inst["token"], inst["address"])
-                for inst in replayed["inputs"][side]["instructions"]
-            ]
-            _check(f"inputs.{side}.instructions", rep_tokens, replayed_tokens)
-
-    if isinstance(validated.get("regions"), dict):
-        for side, cov_key in (("a", "coverage_a"), ("b", "coverage_b")):
-            reg = validated["regions"].get(side)
-            if isinstance(reg, dict):
-                _check(f"regions.{side}.sha256", reg.get("sha256"), replayed["inputs"][side]["sha256"])
-                _check(
-                    f"regions.{side}.total_instructions",
-                    reg.get("total_instructions"),
-                    replayed["inputs"][side]["length"],
-                )
-                _check(
-                    f"regions.{side}.aligned_interval",
-                    reg.get("aligned_interval"),
-                    replayed["intervals"][side],
-                )
-                _check(
-                    f"regions.{side}.coverage",
-                    reg.get("coverage"),
-                    replayed["metrics"][cov_key],
-                )
+    _compare_sections(expected, reported, mismatches)
 
     return {
         "reproducible": len(mismatches) == 0,

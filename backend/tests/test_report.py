@@ -224,3 +224,115 @@ def test_report_endpoints_respect_admission_lock() -> None:
 
     r200 = client.post("/align/report", json=req)
     assert r200.status_code == 200
+
+
+def _pretty(report: dict) -> bytes:
+    """Mesma serialização do arquivo baixado pela interface (JSON indentado)."""
+    return (json.dumps(report, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+@pytest.mark.parametrize(
+    ("count_a", "instruction"),
+    [
+        (1000, "MOV RAX, RBX ;" + "x" * 90),
+        (2000, "MOV RAX, RBX ;" + "x" * 105),
+    ],
+)
+def test_exported_report_can_always_be_replayed(
+    client: TestClient, count_a: int, instruction: str
+) -> None:
+    req = {
+        "a": {"format": "json", "content": [instruction] * count_a},
+        "b": {"format": "json", "content": ["NOP"]},
+        "algorithm": "needleman_wunsch",
+        "normalization": "literal",
+    }
+    export = client.post("/align/report", json=req)
+    assert export.status_code == 200
+
+    for body in (export.content, _pretty(export.json())):
+        replay = client.post(
+            "/align/report/replay",
+            content=body,
+            headers={"Content-Type": "application/json"},
+        )
+        assert replay.status_code == 200
+        assert replay.json()["reproducible"] is True
+
+
+def test_export_rejects_report_that_replay_could_not_accept() -> None:
+    client = TestClient(create_app(max_body_bytes=200))
+    req = {
+        "a": {"format": "text", "content": "NOP"},
+        "b": {"format": "text", "content": "NOP"},
+        "algorithm": "needleman_wunsch",
+        "normalization": "opcode",
+    }
+    resp = client.post("/align/report", json=req)
+    assert resp.status_code == 413
+    assert resp.json()["error"]["code"] == "report_limit_exceeded"
+
+
+def _small_report() -> dict:
+    return export_comparison_report(
+        {
+            "a": {"format": "text", "content": "PUSH RBP\nRET"},
+            "b": {"format": "text", "content": "PUSH RBP\nNOP\nRET"},
+            "algorithm": "needleman_wunsch",
+            "normalization": "opcode",
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "versions.report_version",
+        "regions.a.format",
+        "regions.b.dialect",
+        "reproduction.references.a.sha256",
+        "reproduction.references.b.length",
+        "inputs.a.format",
+        "result.algorithm_stats.cells_allocated",
+        "limitations",
+    ],
+)
+def test_replay_detects_tampered_deterministic_metadata(path: str) -> None:
+    report = _small_report()
+    *parents, leaf = path.split(".")
+    node = report
+    for key in parents:
+        node = node[key]
+    node[leaf] = "adulterado"
+
+    verification = replay_comparison_report(report)
+
+    assert verification["reproducible"] is False
+    assert [item["field"] for item in verification["mismatches"]] == [path]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "generated_at",
+        "regions",
+        "reproduction.references",
+        "regions.a.format",
+        "result.algorithm_stats",
+        "result.algorithm_stats.elapsed_ms",
+        "limitations",
+    ],
+)
+def test_replay_rejects_report_with_missing_section(client: TestClient, path: str) -> None:
+    report = _small_report()
+    *parents, leaf = path.split(".")
+    node = report
+    for key in parents:
+        node = node[key]
+    del node[leaf]
+
+    resp = client.post("/align/report/replay", json=report)
+
+    assert resp.status_code == 422
+    assert resp.json()["error"]["code"] == "invalid_report"
+    assert resp.json()["error"]["field"] == path

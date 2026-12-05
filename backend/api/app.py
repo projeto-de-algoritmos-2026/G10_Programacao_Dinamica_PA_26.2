@@ -13,10 +13,12 @@ from fastapi.staticfiles import StaticFiles
 
 from backend.analysis.errors import ThreatAlignError
 from backend.analysis.report import (
+    REPORT_BODY_FACTOR,
     REPORT_SCHEMA_VERSION,
     export_comparison_report,
     render_report_markdown,
     replay_comparison_report,
+    serialized_report_size,
 )
 from backend.analysis.service import (
     DEFAULT_LIMITS,
@@ -74,6 +76,7 @@ def create_app(
         DEFAULT_VISUAL_LAB_LIMITS if visual_limits is None else visual_limits
     )
     admission_lock = threading.Lock()
+    max_report_bytes = max_body_bytes * REPORT_BODY_FACTOR
 
     application = FastAPI(
         title="ThreatAlign",
@@ -85,7 +88,9 @@ def create_app(
     application.state.visual_limits = cfg_visual_limits
     application.state.max_body_bytes = max_body_bytes
 
-    async def _read_json_payload(request: Request) -> tuple[Any, JSONResponse | None]:
+    async def _read_json_payload(
+        request: Request, max_bytes: int = max_body_bytes
+    ) -> tuple[Any, JSONResponse | None]:
         # 1) Verificação do tipo de mídia antes de ler/decodificar
         if not _is_json_content_type(request.headers.get("content-type")):
             return None, _error_response(
@@ -101,30 +106,30 @@ def create_app(
                 declared_len = int(content_length_hdr)
             except ValueError:
                 declared_len = -1
-            if declared_len > max_body_bytes:
+            if declared_len > max_bytes:
                 return None, _error_response(
                     status_code=413,
                     code="body_limit_exceeded",
                     message=(
-                        f"O corpo da requisição excede o limite de {max_body_bytes} bytes. "
+                        f"O corpo da requisição excede o limite de {max_bytes} bytes. "
                         "Reduza o tamanho dos recortes enviados."
                     ),
-                    details={"limit": max_body_bytes},
+                    details={"limit": max_bytes},
                 )
 
         chunks: list[bytes] = []
         total_bytes = 0
         async for chunk in request.stream():
             total_bytes += len(chunk)
-            if total_bytes > max_body_bytes:
+            if total_bytes > max_bytes:
                 return None, _error_response(
                     status_code=413,
                     code="body_limit_exceeded",
                     message=(
-                        f"O corpo da requisição excede o limite de {max_body_bytes} bytes. "
+                        f"O corpo da requisição excede o limite de {max_bytes} bytes. "
                         "Reduza o tamanho dos recortes enviados."
                     ),
-                    details={"limit": max_body_bytes},
+                    details={"limit": max_bytes},
                 )
             chunks.append(chunk)
 
@@ -241,6 +246,17 @@ def create_app(
                     media_type="text/markdown; charset=utf-8",
                     headers=headers,
                 )
+            # Nunca entregar um relatório que o próprio replay recusaria por tamanho.
+            if serialized_report_size(report) > max_report_bytes:
+                return _error_response(
+                    status_code=413,
+                    code="report_limit_exceeded",
+                    message=(
+                        f"O relatório excede o limite de {max_report_bytes} bytes aceito na "
+                        "reexecução. Reduza o tamanho dos recortes."
+                    ),
+                    details={"limit": max_report_bytes},
+                )
             return JSONResponse(status_code=200, content=report, headers=headers)
         except ThreatAlignError as exc:
             return JSONResponse(status_code=exc.http_status, content=exc.to_payload())
@@ -255,7 +271,7 @@ def create_app(
 
     @application.post("/align/report/replay")
     async def align_report_replay_endpoint(request: Request) -> JSONResponse:
-        payload, err_response = await _read_json_payload(request)
+        payload, err_response = await _read_json_payload(request, max_report_bytes)
         if err_response is not None:
             return err_response
 

@@ -1,0 +1,125 @@
+{
+  "commit": "d1e9cf0ca9c0415e06c2b2adc414b43a9e802a50",
+  "git_status_at_start": " M backend/algorithms/__init__.py\n M backend/algorithms/needleman_wunsch.py\n M backend/algorithms/smith_waterman.py\n M benchmarks/run_alignment.py\n?? benchmarks/ta17/",
+  "command": [
+    "python",
+    "-m",
+    "benchmarks.run_alignment",
+    "--output",
+    "benchmarks/ta17",
+    "--compare-score",
+    "--series",
+    "all",
+    "--series",
+    "score_large",
+    "--conditions",
+    "Execução local em Windows, séries sequenciais, sem afinidade ou controle de carga."
+  ],
+  "conditions": "Execução local em Windows, séries sequenciais, sem afinidade ou controle de carga.",
+  "host": {
+    "os": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "processor": "AMD64 Family 23 Model 24 Stepping 1, AuthenticAMD",
+    "logical_cpus": 8,
+    "edition": "Microsoft Windows 11 Pro",
+    "visible_ram_kib": 23005836,
+    "version": "10.0.26300",
+    "cpu_model": "AMD Ryzen 5 3550H with Radeon Vega Mobile Gfx",
+    "physical_cores": 4
+  },
+  "python": "3.12.10 (tags/v3.12.10:0cc8128, Apr  8 2025, 12:21:36) [MSC v.1943 64 bit (AMD64)]",
+  "python_implementation": "CPython",
+  "time_method": "perf_counter_ns",
+  "resident_memory_method": "GetProcessMemoryInfo / PeakWorkingSetSize (bytes)",
+  "warmups": 1,
+  "time_repetitions": 5,
+  "resident_repetitions": 1,
+  "random_seed": 202608,
+  "random_tokens": [
+    "MOV",
+    "ADD",
+    "SUB",
+    "XOR",
+    "CMP",
+    "NOP",
+    "PUSH",
+    "RET"
+  ],
+  "demo_fixture": "backend/tests/fixtures/ta01-align.json",
+  "cell_limit": 250000,
+  "series": "square",
+  "scenarios": [
+    {
+      "name": "series_square_32",
+      "n": 32,
+      "m": 32,
+      "source": "seeded",
+      "scoring": {
+        "match": 2,
+        "mismatch": -1,
+        "gap": -2
+      }
+    },
+    {
+      "name": "series_square_64",
+      "n": 64,
+      "m": 64,
+      "source": "seeded",
+      "scoring": {
+        "match": 2,
+        "mismatch": -1,
+        "gap": -2
+      }
+    },
+    {
+      "name": "series_square_128",
+      "n": 128,
+      "m": 128,
+      "source": "seeded",
+      "scoring": {
+        "match": 2,
+        "mismatch": -1,
+        "gap": -2
+      }
+    },
+    {
+      "name": "series_square_256",
+      "n": 256,
+      "m": 256,
+      "source": "seeded",
+      "scoring": {
+        "match": 2,
+        "mismatch": -1,
+        "gap": -2
+      }
+    },
+    {
+      "name": "series_square_384",
+      "n": 384,
+      "m": 384,
+      "source": "seeded",
+      "scoring": {
+        "match": 2,
+        "mismatch": -1,
+        "gap": -2
+      }
+    },
+    {
+      "name": "series_square_499",
+      "n": 499,
+      "m": 499,
+      "source": "seeded",
+      "scoring": {
+        "match": 2,
+        "mismatch": -1,
+        "gap": -2
+      }
+    }
+  ],
+  "started_at_utc": "2026-12-05T02:11:17.312996+00:00",
+  "implementations": [
+    "traceback",
+    "rolling"
+  ],
+  "finished_at_utc": "2026-12-05T02:11:37.622008+00:00"
+}

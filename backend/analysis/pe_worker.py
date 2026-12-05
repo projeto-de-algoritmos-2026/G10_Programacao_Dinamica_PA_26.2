@@ -2,38 +2,28 @@
 
 Executa em subprocesso separado (python -I) dentro de um diretório temporário
 isolado, recebe os bytes da amostra exclusivamente por stdin (sem acesso ao
-checkout ou caminhos externos), aplica limites POSIX (RLIMIT_CPU, RLIMIT_AS,
-RLIMIT_FSIZE=0, RLIMIT_NOFILE) e PR_SET_NO_NEW_PRIVS em Linux.
+checkout), aplica limites POSIX (RLIMIT_CPU, RLIMIT_AS, RLIMIT_FSIZE=0,
+RLIMIT_NOFILE) e, antes de ler a amostra, as barreiras de arquivo e rede de
+pe_sandbox. Sem essas barreiras a amostra é recusada.
 """
 
 from __future__ import annotations
 
 import argparse
-import ctypes
 import hashlib
 import json
 import os
 import signal
+import socket
 import sys
 import time
 from pathlib import Path
 from typing import Any
 
-# pe_parser.py é copiado pelo supervisor ao lado deste worker no diretório isolado.
+# pe_parser.py e pe_sandbox.py são copiados pelo supervisor ao lado deste worker no diretório isolado.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pe_parser import PEFormatError, inspect_pe_bytes, select_pe_section_region  # noqa: E402
-
-
-def _enable_no_new_privs() -> bool:
-    """Ativa PR_SET_NO_NEW_PRIVS em Linux para impedir escalonamento de privilégios."""
-    if not sys.platform.startswith("linux"):
-        return False
-    try:
-        libc = ctypes.CDLL("libc.so.6", use_errno=True)
-        # PR_SET_NO_NEW_PRIVS = 38
-        return libc.prctl(38, 1, 0, 0, 0) == 0
-    except OSError:
-        return False
+from pe_sandbox import SandboxUnavailable, apply_sandbox  # noqa: E402
 
 
 def _apply_posix_limits(
@@ -48,7 +38,6 @@ def _apply_posix_limits(
         "uid": os.getuid() if hasattr(os, "getuid") else None,
         "gid": os.getgid() if hasattr(os, "getgid") else None,
         "groups": list(os.getgroups()) if hasattr(os, "getgroups") else [],
-        "no_new_privs": _enable_no_new_privs(),
         "rlimits_supported": False,
     }
     try:
@@ -98,6 +87,13 @@ def _error_payload(
         },
         "isolation": {} if isolation is None else isolation,
     }
+
+
+def _emit(payload: dict[str, Any]) -> int:
+    """Escreve a resposta em ASCII, independente da página de código do subprocesso."""
+    sys.stdout.write(json.dumps(payload, ensure_ascii=True))
+    sys.stdout.flush()
+    return 0
 
 
 def _disassemble_region(
@@ -244,6 +240,9 @@ def main() -> int:
     parser.add_argument("--simulate-memory-mb", type=int, default=0)
     parser.add_argument("--simulate-disk-write", type=str, default="")
     parser.add_argument("--simulate-corrupt-stdout", action="store_true")
+    parser.add_argument("--simulate-file-read", type=str, default="")
+    parser.add_argument("--simulate-network", action="store_true")
+    parser.add_argument("--simulate-isolation-failure", action="store_true")
     args = parser.parse_args()
 
     # Pré-importa capstone (quando necessário) antes de ativar RLIMIT_AS estrito
@@ -260,6 +259,20 @@ def main() -> int:
         cpu_seconds=args.cpu_seconds,
         memory_megabytes=args.memory_mb,
     )
+
+    # Falha fechada: sem as barreiras, nenhum byte da amostra é lido nem analisado.
+    try:
+        if args.simulate_isolation_failure:
+            raise SandboxUnavailable("Falha de isolamento simulada.")
+        isolation_info.update(apply_sandbox())
+    except SandboxUnavailable as exc:
+        return _emit(
+            _error_payload(
+                "isolation_unavailable",
+                f"Processamento PE desabilitado neste ambiente. {exc}",
+                isolation=isolation_info,
+            )
+        )
 
     # Lê no máximo max_file_bytes + 1 de stdin para limitar memória antes do parsing
     raw_bytes = sys.stdin.buffer.read(args.max_file_bytes + 1)
@@ -289,8 +302,34 @@ def main() -> int:
                 },
                 isolation=isolation_info,
             )
-            sys.stdout.write(json.dumps(payload, ensure_ascii=False))
-            return 0
+            return _emit(payload)
+
+    if args.simulate_file_read:
+        try:
+            with open(args.simulate_file_read, "rb") as fh:
+                fh.read(1)
+        except PermissionError as exc:
+            return _emit(
+                _error_payload(
+                    "worker_file_read_blocked",
+                    "Leitura de arquivo do hospedeiro bloqueada no worker isolado.",
+                    details={"errno": exc.errno},
+                    isolation=isolation_info,
+                )
+            )
+
+    if args.simulate_network:
+        try:
+            socket.socket(socket.AF_INET, socket.SOCK_STREAM).close()
+        except PermissionError as exc:
+            return _emit(
+                _error_payload(
+                    "worker_network_blocked",
+                    "Abertura de socket bloqueada no worker isolado.",
+                    details={"errno": exc.errno},
+                    isolation=isolation_info,
+                )
+            )
 
     if args.simulate_disk_write:
         try:
@@ -304,8 +343,7 @@ def main() -> int:
                 details={"errno": exc.errno, "error": str(exc)},
                 isolation=isolation_info,
             )
-            sys.stdout.write(json.dumps(payload, ensure_ascii=False))
-            return 0
+            return _emit(payload)
 
     if args.mode == "inspect":
         try:
@@ -333,9 +371,7 @@ def main() -> int:
             capstone_mod=capstone_mod,
         )
 
-    sys.stdout.write(json.dumps(result, ensure_ascii=False))
-    sys.stdout.flush()
-    return 0
+    return _emit(result)
 
 
 if __name__ == "__main__":

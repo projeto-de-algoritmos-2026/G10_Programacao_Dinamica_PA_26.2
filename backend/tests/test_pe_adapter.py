@@ -7,6 +7,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import platform
 import re
 import shutil
 import struct
@@ -41,6 +42,13 @@ REQUIRE_NATIVE = os.environ.get("THREATALIGN_REQUIRE_NATIVE_PE") == "1"
 requires_capstone = pytest.mark.skipif(
     not HAS_CAPSTONE and not REQUIRE_NATIVE,
     reason="Dependência opcional 'capstone' não instalada neste ambiente.",
+)
+
+
+# O worker só processa PE onde as barreiras de arquivo e rede podem ser impostas.
+requires_sandbox = pytest.mark.skipif(
+    sys.platform != "linux" or platform.machine() != "x86_64",
+    reason="Isolamento do worker PE exige Linux x86-64 (Landlock e seccomp).",
 )
 
 
@@ -117,6 +125,7 @@ def test_pe_parser_inspects_and_selects_executable_regions() -> None:
     assert alt_region.virtual_address == 0x140003000
 
 
+@requires_sandbox
 def test_pe_worker_rejects_invalid_format_arch_sections_and_quotas() -> None:
     v1 = V1_PATH.read_bytes()
 
@@ -172,6 +181,7 @@ def test_pe_worker_rejects_invalid_format_arch_sections_and_quotas() -> None:
     assert exc_region_quota.value.details == {"requested": 52, "limit": 16}
 
 
+@requires_sandbox
 def test_pe_worker_isolation_supervisor_response_cap_timeout_and_cleanup() -> None:
     v1 = V1_PATH.read_bytes()
     created_dirs: list[Path] = []
@@ -231,6 +241,7 @@ def test_pe_worker_isolation_supervisor_response_cap_timeout_and_cleanup() -> No
 
 
 @requires_capstone
+@requires_sandbox
 def test_pe_worker_extraction_provenance_quotas_and_incomplete_disassembly() -> None:
     v1 = V1_PATH.read_bytes()
     v2 = V2_PATH.read_bytes()
@@ -293,6 +304,7 @@ def test_pe_worker_extraction_provenance_quotas_and_incomplete_disassembly() -> 
 
 @requires_capstone
 @pytest.mark.skipif(not HAS_OBJDUMP, reason="GNU objdump não disponível no ambiente.")
+@requires_sandbox
 def test_pe_worker_matches_gnu_objdump_parity() -> None:
     line_re = re.compile(r"^\s*([0-9a-fA-F]+):\s+((?:[0-9a-fA-F]{2}\s)+)\s*(.+?)\s*$")
     for pe_path in (V1_PATH, V2_PATH):
@@ -324,6 +336,7 @@ def test_pe_worker_matches_gnu_objdump_parity() -> None:
 
 
 @requires_capstone
+@requires_sandbox
 def test_pe_http_endpoints_inspect_and_align_end_to_end() -> None:
     client = TestClient(create_app())
     v1 = V1_PATH.read_bytes()
@@ -386,6 +399,7 @@ def test_pe_http_endpoints_inspect_and_align_end_to_end() -> None:
     assert rec.json()["metrics"]["identity"] == 1.0
 
 
+@requires_sandbox
 def test_pe_http_endpoints_transport_validation_and_admission_lock() -> None:
     app = create_app()
     client = TestClient(app)
@@ -412,3 +426,46 @@ def test_pe_http_endpoints_transport_validation_and_admission_lock() -> None:
     assert ok.status_code == 200
     assert ok.json()["format"] == "pe"
 
+
+
+@pytest.mark.parametrize("mode", ("inspect", "extract"))
+def test_pe_worker_protocol_is_independent_of_console_code_page(mode: str) -> None:
+    # Reproduz o console cp1252 do Windows: o supervisor decodifica sempre UTF-8.
+    worker = Path(__file__).resolve().parents[1] / "analysis" / "pe_worker.py"
+    proc = subprocess.run(
+        [sys.executable, str(worker), "--mode", mode],
+        input=b"nao e um PE",
+        capture_output=True,
+        env={**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"},
+        timeout=30,
+        check=True,
+    )
+    payload = json.loads(proc.stdout.decode("utf-8"))
+    assert payload["ok"] is False
+    assert payload["error"]["message"]
+
+
+@requires_sandbox
+def test_pe_worker_cannot_read_host_files(tmp_path: Path) -> None:
+    secret = tmp_path / "secret.txt"
+    secret.write_text("segredo", encoding="utf-8")
+    secret.chmod(0o644)
+
+    for target in (secret, Path(__file__).resolve(), Path("/etc/passwd")):
+        with pytest.raises(ThreatAlignError) as exc:
+            inspect_pe_binary(V1_PATH.read_bytes(), _simulate_file_read=str(target))
+        assert exc.value.code == "worker_file_read_blocked", target
+
+
+@requires_sandbox
+def test_pe_worker_cannot_open_network_sockets() -> None:
+    with pytest.raises(ThreatAlignError) as exc:
+        inspect_pe_binary(V1_PATH.read_bytes(), _simulate_network=True)
+    assert exc.value.code == "worker_network_blocked"
+
+
+def test_pe_worker_refuses_input_when_isolation_is_unavailable() -> None:
+    with pytest.raises(ThreatAlignError) as exc:
+        inspect_pe_binary(V1_PATH.read_bytes(), _simulate_isolation_failure=True)
+    assert exc.value.code == "isolation_unavailable"
+    assert exc.value.http_status == 503

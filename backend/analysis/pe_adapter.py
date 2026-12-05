@@ -42,12 +42,14 @@ from backend.analysis.service import (
 
 _ANALYSIS_DIR = Path(__file__).resolve().parent
 _PE_PARSER_PATH = _ANALYSIS_DIR / "pe_parser.py"
+_PE_SANDBOX_PATH = _ANALYSIS_DIR / "pe_sandbox.py"
 _PE_WORKER_PATH = _ANALYSIS_DIR / "pe_worker.py"
 
 _MAX_STDERR_BYTES = 4096
 _READ_CHUNK_BYTES = 4096
 
 _WORKER_ERROR_HTTP_STATUS: dict[str, int] = {
+    "isolation_unavailable": 503,
     "native_disassembler_unavailable": 503,
     "worker_timeout": 504,
     "worker_protocol_error": 502,
@@ -103,6 +105,9 @@ def _invoke_pe_worker(
     _simulate_memory_mb: int = 0,
     _simulate_disk_write: bool = False,
     _simulate_corrupt_stdout: bool = False,
+    _simulate_file_read: str = "",
+    _simulate_network: bool = False,
+    _simulate_isolation_failure: bool = False,
 ) -> dict[str, Any]:
     """Executa pe_worker.py em subprocesso isolado com leitura limitada pelo supervisor."""
     cfg = DEFAULT_PE_LIMITS if limits is None else limits
@@ -121,17 +126,21 @@ def _invoke_pe_worker(
         )
 
     parser_src = _PE_PARSER_PATH.read_bytes()
+    sandbox_src = _PE_SANDBOX_PATH.read_bytes()
     worker_src = _PE_WORKER_PATH.read_bytes()
 
     with tempfile.TemporaryDirectory(prefix="threatalign_pe_worker_") as tmp_dir:
         tmp_path = Path(tmp_dir)
         local_parser = tmp_path / "pe_parser.py"
+        local_sandbox = tmp_path / "pe_sandbox.py"
         local_worker = tmp_path / "pe_worker.py"
         local_parser.write_bytes(parser_src)
+        local_sandbox.write_bytes(sandbox_src)
         local_worker.write_bytes(worker_src)
 
         if os.name == "posix":
             os.chmod(local_parser, 0o444)
+            os.chmod(local_sandbox, 0o444)
             os.chmod(local_worker, 0o444)
             os.chmod(tmp_path, 0o555)
 
@@ -163,6 +172,12 @@ def _invoke_pe_worker(
                 cmd.extend(["--simulate-disk-write", str(tmp_path / "forbidden.out")])
             if _simulate_corrupt_stdout:
                 cmd.append("--simulate-corrupt-stdout")
+            if _simulate_file_read:
+                cmd.extend(["--simulate-file-read", _simulate_file_read])
+            if _simulate_network:
+                cmd.append("--simulate-network")
+            if _simulate_isolation_failure:
+                cmd.append("--simulate-isolation-failure")
 
             popen_kwargs: dict[str, Any] = {
                 "cwd": str(tmp_path),
@@ -337,6 +352,9 @@ def inspect_pe_binary(
     _simulate_memory_mb: int = 0,
     _simulate_disk_write: bool = False,
     _simulate_corrupt_stdout: bool = False,
+    _simulate_file_read: str = "",
+    _simulate_network: bool = False,
+    _simulate_isolation_failure: bool = False,
 ) -> dict[str, Any]:
     """Inspeciona cabeçalhos, arquitetura e seções de um PE32+ em worker isolado."""
     payload = _invoke_pe_worker(
@@ -348,6 +366,9 @@ def inspect_pe_binary(
         _simulate_memory_mb=_simulate_memory_mb,
         _simulate_disk_write=_simulate_disk_write,
         _simulate_corrupt_stdout=_simulate_corrupt_stdout,
+        _simulate_file_read=_simulate_file_read,
+        _simulate_network=_simulate_network,
+        _simulate_isolation_failure=_simulate_isolation_failure,
     )
     inspection = payload.get("inspection")
     if not isinstance(inspection, dict):

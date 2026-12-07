@@ -431,9 +431,9 @@ def test_pe_http_endpoints_transport_validation_and_admission_lock() -> None:
 @pytest.mark.parametrize("mode", ("inspect", "extract"))
 def test_pe_worker_protocol_is_independent_of_console_code_page(mode: str) -> None:
     # Reproduz o console cp1252 do Windows: o supervisor decodifica sempre UTF-8.
-    worker = Path(__file__).resolve().parents[1] / "analysis" / "pe_worker.py"
+    worker = Path(__file__).resolve().parents[1] / "analysis" / "native_worker.py"
     proc = subprocess.run(
-        [sys.executable, str(worker), "--mode", mode],
+        [sys.executable, str(worker), "--format", "pe", "--mode", mode],
         input=b"nao e um PE",
         capture_output=True,
         env={**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"},

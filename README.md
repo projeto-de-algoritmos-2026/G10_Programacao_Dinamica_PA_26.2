@@ -27,7 +27,7 @@ No Linux ou macOS, use `.venv/bin/python` para executar os mesmos módulos. A in
 
 Para rodar a suíte e gerar o relatório JUnit, execute `python -m pytest --junitxml=junit.xml` com o Python do ambiente virtual. A [CI Pytest](https://github.com/projeto-de-algoritmos-2026/G10_Programacao_Dinamica_PA_26.2/actions/workflows/pytest.yml) publica o relatório por commit e tentativa.
 
-A demonstração usa texto e JSON. A [TA-07](docs/poc-elf.md) reproduziu a extração ELF em Linux, e a integração da TA-09 foi adiada até comprovar a restrição de acesso a arquivos e a cota de saída do processo de desmontagem.
+A demonstração de referência usa texto e JSON. Para inspecionar e comparar seções de amostras ELF benignas em Linux x86-64 com isolamento ativo, siga o [guia ELF](docs/elf-x86-64.md).
 
 ## Documentação
 
@@ -43,6 +43,7 @@ A demonstração usa texto e JSON. A [TA-07](docs/poc-elf.md) reproduziu a extra
 | [Benchmark](benchmarks/README.md) | Comandos, ambiente, limites, amostras brutas e resumo da medição |
 | [Corpus e experimentos](datasets/README.md) | Fontes C, manifesto, recortes e reprodução das comparações |
 | [Prova de conceito ELF](docs/poc-elf.md) | Procedimento, evidências e decisão sobre a integração |
+| [Inspeção e comparação ELF](docs/elf-x86-64.md) | Seleção de seções, ambiente suportado e comandos de aceite |
 | [Resultados](docs/resultados.md) | Corretude, desempenho e experimentos com o corpus |
 | [Demonstração](docs/demonstracao.md) | Roteiro de cinco minutos e verificações no navegador |
 | [Integrações e análise exploratória](docs/integracoes.md) | Catálogo, agrupamento, Ghidra, AArch64 e grafo de fluxo de controle |

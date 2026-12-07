@@ -1,11 +1,4 @@
-"""Worker isolado para inspeção e desmontagem de binários PE32+ x86-64 (TA-14).
-
-Executa em subprocesso separado (python -I) dentro de um diretório temporário
-isolado, recebe os bytes da amostra exclusivamente por stdin (sem acesso ao
-checkout), aplica limites POSIX (RLIMIT_CPU, RLIMIT_AS, RLIMIT_FSIZE=0,
-RLIMIT_NOFILE) e, antes de ler a amostra, as barreiras de arquivo e rede de
-pe_sandbox. Sem essas barreiras a amostra é recusada.
-"""
+"""Inspeção e desmontagem x86-64 em processo isolado, via stdin."""
 
 from __future__ import annotations
 
@@ -20,9 +13,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-# pe_parser.py e pe_sandbox.py são copiados pelo supervisor ao lado deste worker no diretório isolado.
+# O supervisor copia o parser escolhido e o sandbox para o diretório temporário.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pe_parser import PEFormatError, inspect_pe_bytes, select_pe_section_region  # noqa: E402
 from pe_sandbox import SandboxUnavailable, apply_sandbox  # noqa: E402
 
 
@@ -98,34 +90,17 @@ def _emit(payload: dict[str, Any]) -> int:
 
 def _disassemble_region(
     *,
-    raw_bytes: bytes,
-    section_name: str,
-    max_file_bytes: int,
-    max_region_bytes: int,
+    region: Any,
+    binary_format: str,
     max_instructions: int,
     isolation_info: dict[str, Any],
     capstone_mod: Any,
 ) -> dict[str, Any]:
-    try:
-        region = select_pe_section_region(
-            raw_bytes,
-            section_name,
-            max_file_bytes=max_file_bytes,
-            max_region_bytes=max_region_bytes,
-        )
-    except PEFormatError as exc:
-        return _error_payload(
-            exc.code,
-            exc.message,
-            details=exc.details,
-            isolation=isolation_info,
-        )
-
     if capstone_mod is None:
         return _error_payload(
             "native_disassembler_unavailable",
             (
-                "Dependência opcional 'capstone' não está instalada para desmontagem PE. "
+                f"Dependência opcional 'capstone' não está instalada para desmontagem {binary_format.upper()}. "
                 "Instale com o extra 'native'."
             ),
             isolation=isolation_info,
@@ -143,7 +118,7 @@ def _disassemble_region(
             return _error_payload(
                 "instruction_count_limit_exceeded",
                 (
-                    f"A seção '{section_name}' excede o limite de "
+                    f"A seção '{region.section_name}' excede o limite de "
                     f"{max_instructions} instruções desmontadas."
                 ),
                 details={"limit": max_instructions, "stopped_at_index": idx},
@@ -153,7 +128,7 @@ def _disassemble_region(
         if insn.address != expected_va:
             return _error_payload(
                 "incomplete_disassembly",
-                "Lacuna de endereçamento detectada durante a desmontagem da seção PE.",
+                "Lacuna de endereçamento detectada durante a desmontagem da seção executável.",
                 details={
                     "expected_address": f"0x{expected_va:x}",
                     "actual_address": f"0x{insn.address:x}",
@@ -185,7 +160,7 @@ def _disassemble_region(
         return _error_payload(
             "incomplete_disassembly",
             (
-                f"Desmontagem incompleta na seção '{section_name}': "
+                f"Desmontagem incompleta na seção '{region.section_name}': "
                 f"consumidos {consumed_bytes} de {region.byte_count} bytes."
             ),
             details={
@@ -205,12 +180,11 @@ def _disassemble_region(
     return {
         "ok": True,
         "metadata": {
-            "format": "pe",
+            "format": binary_format,
             "architecture": "x86-64",
             "dialect": "x86-64-intel",
             "file_sha256": region.file_sha256,
             "file_size": region.file_size,
-            "image_base": f"0x{region.image_base:x}",
             "region_sha256": region.region_sha256,
             "originals_sha256": originals_sha256,
             "section_name": region.section_name,
@@ -220,7 +194,10 @@ def _disassemble_region(
             "virtual_address_end": f"0x{region.virtual_address + region.byte_count:x}",
             "byte_count": region.byte_count,
             "instruction_count": len(instructions),
-            "characteristics": f"0x{region.characteristics:08x}",
+            **(
+                {"image_base": f"0x{region.image_base:x}", "characteristics": f"0x{region.characteristics:08x}"}
+                if binary_format == "pe" else {"section_flags": f"0x{region.flags:x}"}
+            ),
         },
         "instructions": instructions,
         "isolation": isolation_info,
@@ -228,7 +205,8 @@ def _disassemble_region(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Worker isolado PE32+ x86-64 (TA-14).")
+    parser = argparse.ArgumentParser(description="Worker isolado para binários x86-64.")
+    parser.add_argument("--format", choices=("elf", "pe"), required=True)
     parser.add_argument("--mode", choices=("inspect", "extract"), required=True)
     parser.add_argument("--section", default=".text")
     parser.add_argument("--max-file-bytes", type=int, default=1_048_576)
@@ -244,6 +222,15 @@ def main() -> int:
     parser.add_argument("--simulate-network", action="store_true")
     parser.add_argument("--simulate-isolation-failure", action="store_true")
     args = parser.parse_args()
+
+    if args.format == "elf":
+        from elf_parser import ELFFormatError as FormatError
+        from elf_parser import inspect_elf_bytes as inspect_bytes
+        from elf_parser import select_elf_section_region as select_region
+    else:
+        from pe_parser import PEFormatError as FormatError
+        from pe_parser import inspect_pe_bytes as inspect_bytes
+        from pe_parser import select_pe_section_region as select_region
 
     # Pré-importa capstone (quando necessário) antes de ativar RLIMIT_AS estrito
     capstone_mod: Any = None
@@ -269,7 +256,7 @@ def main() -> int:
         return _emit(
             _error_payload(
                 "isolation_unavailable",
-                f"Processamento PE desabilitado neste ambiente. {exc}",
+                f"Processamento {args.format.upper()} desabilitado neste ambiente. {exc}",
                 isolation=isolation_info,
             )
         )
@@ -345,32 +332,30 @@ def main() -> int:
             )
             return _emit(payload)
 
-    if args.mode == "inspect":
-        try:
-            info = inspect_pe_bytes(raw_bytes, max_file_bytes=args.max_file_bytes)
-            result: dict[str, Any] = {
+    try:
+        if args.mode == "inspect":
+            result = {
                 "ok": True,
-                "inspection": info,
+                "inspection": inspect_bytes(raw_bytes, max_file_bytes=args.max_file_bytes),
                 "isolation": isolation_info,
             }
-        except PEFormatError as exc:
-            result = _error_payload(
-                exc.code,
-                exc.message,
-                details=exc.details,
-                isolation=isolation_info,
+        else:
+            region = select_region(
+                raw_bytes, args.section,
+                max_file_bytes=args.max_file_bytes,
+                max_region_bytes=args.max_region_bytes,
             )
-    else:
-        result = _disassemble_region(
-            raw_bytes=raw_bytes,
-            section_name=args.section,
-            max_file_bytes=args.max_file_bytes,
-            max_region_bytes=args.max_region_bytes,
-            max_instructions=args.max_instructions,
-            isolation_info=isolation_info,
-            capstone_mod=capstone_mod,
+            result = _disassemble_region(
+                region=region,
+                binary_format=args.format,
+                max_instructions=args.max_instructions,
+                isolation_info=isolation_info,
+                capstone_mod=capstone_mod,
+            )
+    except FormatError as exc:
+        result = _error_payload(
+            exc.code, exc.message, details=exc.details, isolation=isolation_info,
         )
-
     return _emit(result)
 
 

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 
@@ -19,7 +21,14 @@ from backend.analysis.catalog import (
     load_fixture,
 )
 from backend.analysis.control_flow import GraphLimits, build_control_flow
+from backend.analysis.elf_adapter import (
+    DEFAULT_ELF_LIMITS,
+    ELFWorkerLimits,
+    compare_elf_binaries,
+    inspect_elf_binary,
+)
 from backend.analysis.errors import ThreatAlignError
+from backend.analysis.native_adapter import decode_binary_base64
 from backend.analysis.pe_adapter import (
     DEFAULT_PE_LIMITS,
     PEWorkerLimits,
@@ -83,6 +92,7 @@ def create_app(
     limits: ComparisonLimits | None = None,
     visual_limits: VisualLabLimits | None = None,
     pe_limits: PEWorkerLimits | None = None,
+    elf_limits: ELFWorkerLimits | None = None,
     batch_limits: BatchLimits | None = None,
     catalog_path: Path = DEFAULT_CATALOG_PATH,
     graph_limits: GraphLimits = GraphLimits(),
@@ -95,6 +105,7 @@ def create_app(
         DEFAULT_VISUAL_LAB_LIMITS if visual_limits is None else visual_limits
     )
     cfg_pe_limits = DEFAULT_PE_LIMITS if pe_limits is None else pe_limits
+    cfg_elf_limits = DEFAULT_ELF_LIMITS if elf_limits is None else elf_limits
     cfg_batch_limits = DEFAULT_BATCH_LIMITS if batch_limits is None else batch_limits
     admission_lock = threading.Lock()
     max_report_bytes = max_body_bytes * REPORT_BODY_FACTOR
@@ -448,6 +459,51 @@ def create_app(
             )
         finally:
             admission_lock.release()
+
+    def _inspect_elf(payload: Any) -> dict[str, Any]:
+        if not isinstance(payload, dict) or payload.keys() != {"content_base64"}:
+            raise ThreatAlignError(
+                code="invalid_request",
+                message="Informe um objeto contendo apenas o campo 'content_base64'.",
+                field="content_base64",
+            )
+        binary = decode_binary_base64(payload["content_base64"], field="content_base64")
+        return inspect_elf_binary(binary, limits=cfg_elf_limits, field="content_base64")
+
+    def _align_elf(payload: Any) -> dict[str, Any]:
+        return compare_elf_binaries(payload, limits=cfg_limits, elf_limits=cfg_elf_limits)
+
+    async def _run_elf(
+        request: Request, operation: Callable[[Any], dict[str, Any]],
+    ) -> JSONResponse:
+        payload, error = await _read_json_payload(request)
+        if error is not None:
+            return error
+        if not admission_lock.acquire(blocking=False):
+            return _error_response(
+                status_code=503, code="comparison_busy",
+                message="Já existe uma operação em andamento. Tente novamente em instantes.",
+            )
+        try:
+            result = await run_in_threadpool(operation, payload)
+            return JSONResponse(status_code=200, content=result)
+        except ThreatAlignError as exc:
+            return JSONResponse(status_code=exc.http_status, content=exc.to_payload())
+        except Exception:
+            return _error_response(
+                status_code=500, code="internal_error",
+                message="Erro interno inesperado ao processar o binário ELF.",
+            )
+        finally:
+            admission_lock.release()
+
+    @application.post("/inspect/elf")
+    async def inspect_elf_endpoint(request: Request) -> JSONResponse:
+        return await _run_elf(request, _inspect_elf)
+
+    @application.post("/align/elf")
+    async def align_elf_endpoint(request: Request) -> JSONResponse:
+        return await _run_elf(request, _align_elf)
 
     if frontend_dir is not None and frontend_dir.is_dir():
         application.mount(

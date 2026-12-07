@@ -203,12 +203,13 @@ def test_compare_calls_select_exact_symbol_bounds_and_keep_section_fallback(tmp_
     binary_path = tmp_path / "linear-fold-pair.elf"
     sources = ROOT / "experiments" / "elf-poc" / "src"
     subprocess.run(
-        ["gcc", "-O0", "-fno-pie", "-no-pie", "-nostdlib", "-Wl,-e,linear_fold_v1",
+        ["gcc", "-O0", "-fno-pie", "-no-pie", "-nostdlib", "-Wl,--build-id=none,-e,linear_fold_v1",
          "-o", str(binary_path), str(sources / "linear_fold_v1.c"), str(sources / "linear_fold_v2.c")],
         check=True, timeout=20, capture_output=True,
     )
     symbols = subprocess.check_output(
-        ["nm", "-S", "--defined-only", str(binary_path)], text=True, timeout=10,
+        ["nm", "-S", "--defined-only", str(binary_path)], text=True, timeout=20,
+        env={**os.environ, "DEBUGINFOD_URLS": "", "LC_ALL": "C"},
     )
     oracle = {}
     for line in symbols.splitlines():

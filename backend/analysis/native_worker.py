@@ -108,6 +108,8 @@ def _disassemble_region(
 
     md = capstone_mod.Cs(capstone_mod.CS_ARCH_X86, capstone_mod.CS_MODE_64)
     md.syntax = capstone_mod.CS_OPT_SYNTAX_INTEL
+    function = region.function if binary_format == "elf" else None
+    region_label = f"função '{function['name']}'" if function else f"seção '{region.section_name}'"
 
     instructions: list[dict[str, Any]] = []
     consumed_bytes = 0
@@ -118,7 +120,7 @@ def _disassemble_region(
             return _error_payload(
                 "instruction_count_limit_exceeded",
                 (
-                    f"A seção '{region.section_name}' excede o limite de "
+                    f"A {region_label} excede o limite de "
                     f"{max_instructions} instruções desmontadas."
                 ),
                 details={"limit": max_instructions, "stopped_at_index": idx},
@@ -160,7 +162,7 @@ def _disassemble_region(
         return _error_payload(
             "incomplete_disassembly",
             (
-                f"Desmontagem incompleta na seção '{region.section_name}': "
+                f"Desmontagem incompleta na {region_label}: "
                 f"consumidos {consumed_bytes} de {region.byte_count} bytes."
             ),
             details={
@@ -198,6 +200,7 @@ def _disassemble_region(
                 {"image_base": f"0x{region.image_base:x}", "characteristics": f"0x{region.characteristics:08x}"}
                 if binary_format == "pe" else {"section_flags": f"0x{region.flags:x}"}
             ),
+            **({"function": function} if function is not None else {}),
         },
         "instructions": instructions,
         "isolation": isolation_info,
@@ -209,6 +212,7 @@ def main() -> int:
     parser.add_argument("--format", choices=("elf", "pe"), required=True)
     parser.add_argument("--mode", choices=("inspect", "extract"), required=True)
     parser.add_argument("--section", default=".text")
+    parser.add_argument("--function-id")
     parser.add_argument("--max-file-bytes", type=int, default=1_048_576)
     parser.add_argument("--max-region-bytes", type=int, default=16_384)
     parser.add_argument("--max-instructions", type=int, default=2_000)
@@ -340,10 +344,12 @@ def main() -> int:
                 "isolation": isolation_info,
             }
         else:
+            region_options = {"function_id": args.function_id} if args.format == "elf" else {}
             region = select_region(
                 raw_bytes, args.section,
                 max_file_bytes=args.max_file_bytes,
                 max_region_bytes=args.max_region_bytes,
+                **region_options,
             )
             result = _disassemble_region(
                 region=region,

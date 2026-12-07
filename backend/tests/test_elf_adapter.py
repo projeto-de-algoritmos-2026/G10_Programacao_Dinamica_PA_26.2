@@ -6,6 +6,7 @@ import json
 import os
 import platform
 import struct
+import subprocess
 import sys
 from pathlib import Path
 
@@ -43,6 +44,45 @@ def test_parser_reads_fixture_sections_and_digests(path: Path) -> None:
     assert info["executable_sections"] == [".text"]
     assert region.data == binary[region.file_offset:region.file_offset + region.byte_count]
     assert region.region_sha256 == hashlib.sha256(region.data).hexdigest()
+
+
+@pytest.mark.parametrize("path", SAMPLES)
+def test_parser_reads_functions_from_ta07_symbols(path: Path) -> None:
+    name = path.name.removesuffix(".elf.bin")
+    binary = path.read_bytes()
+    info = inspect_elf_bytes(binary, max_file_bytes=8192)
+    function, = info["functions"]
+    region = select_elf_section_region(
+        binary, ".text", function_id=function["id"], max_file_bytes=8192, max_region_bytes=128,
+    )
+    expected = MANIFEST["extractions"][name]["worker"]["metadata"]
+    assert function["name"] == name
+    assert function["boundary_source"]["kind"] == "SHT_SYMTAB"
+    assert info["functions_truncated"] is False
+    assert function["virtual_address_start"] == expected["virtual_address_start"]
+    assert function["virtual_address_end"] == expected["virtual_address_end"]
+    assert region.region_sha256 == expected["region_sha256"]
+
+
+@pytest.mark.parametrize("length", [0, 1000])
+def test_unverifiable_symbol_leaves_section_available(length: int) -> None:
+    binary = bytearray(SAMPLES[0].read_bytes())
+    info = inspect_elf_bytes(bytes(binary), max_file_bytes=8192)
+    function, = info["functions"]
+    source = function["boundary_source"]
+    table = next(section for section in info["sections"] if section["index"] == source["table_index"])
+    st_size = table["file_offset"] + source["symbol_index"] * 24 + 16
+    struct.pack_into("<Q", binary, st_size, length)
+
+    assert inspect_elf_bytes(bytes(binary), max_file_bytes=8192)["functions"] == []
+    section = select_elf_section_region(bytes(binary), ".text", max_file_bytes=8192, max_region_bytes=128)
+    assert section.function is None
+    with pytest.raises(ELFFormatError) as error:
+        select_elf_section_region(
+            bytes(binary), ".text", function_id=function["id"],
+            max_file_bytes=8192, max_region_bytes=128,
+        )
+    assert error.value.code == "function_not_found"
 
 
 def test_parser_rejects_wrong_architecture_and_section_bounds() -> None:
@@ -156,3 +196,91 @@ def test_native_elf_rejects_invalid_files_sections_and_incomplete_decode() -> No
     assert limited.post("/align/elf", json=payload).json()["error"]["code"] == "instruction_count_limit_exceeded"
     del payload["a"]["section"]
     assert TestClient(create_app()).post("/align/elf", json=payload).json()["error"]["field"] == "a.section"
+
+
+@native
+def test_compare_calls_select_exact_symbol_bounds_and_keep_section_fallback(tmp_path: Path) -> None:
+    binary_path = tmp_path / "linear-fold-pair.elf"
+    sources = ROOT / "experiments" / "elf-poc" / "src"
+    subprocess.run(
+        ["gcc", "-O0", "-fno-pie", "-no-pie", "-nostdlib", "-Wl,-e,linear_fold_v1",
+         "-o", str(binary_path), str(sources / "linear_fold_v1.c"), str(sources / "linear_fold_v2.c")],
+        check=True, timeout=20, capture_output=True,
+    )
+    symbols = subprocess.check_output(
+        ["nm", "-S", "--defined-only", str(binary_path)], text=True, timeout=10,
+    )
+    oracle = {}
+    for line in symbols.splitlines():
+        fields = line.split()
+        if fields[-1] in {"linear_fold_v1", "linear_fold_v2"}:
+            oracle[fields[-1]] = (int(fields[0], 16), int(fields[1], 16))
+
+    client = TestClient(create_app())
+    body = {"content_base64": side(binary_path)["content_base64"]}
+    inspected = client.post("/inspect/elf", json=body)
+    assert inspected.status_code == 200, inspected.text
+    functions = {function["name"]: function for function in inspected.json()["functions"]}
+    assert functions.keys() == oracle.keys() == {"linear_fold_v1", "linear_fold_v2"}
+    text_section = next(item for item in inspected.json()["sections"] if item["name"] == ".text")
+
+    payload = {
+        "a": {**side(binary_path), "function_id": functions["linear_fold_v1"]["id"]},
+        "b": {**side(binary_path), "function_id": functions["linear_fold_v2"]["id"]},
+        "algorithm": "needleman_wunsch", "normalization": "opcode",
+    }
+    response = client.post("/align/elf", json=payload)
+    assert response.status_code == 200, response.text
+    for key, name in (("a", "linear_fold_v1"), ("b", "linear_fold_v2")):
+        entry = response.json()["inputs"][key]
+        provenance = entry["provenance"]
+        address, size = oracle[name]
+        assert provenance["function"] == functions[name]
+        assert provenance["virtual_address_start"] == hex(address)
+        assert provenance["virtual_address_end"] == hex(address + size)
+        assert provenance["byte_count"] == size < text_section["byte_count"]
+        assert provenance["file_offset"] == text_section["file_offset"] + address - int(text_section["virtual_address"], 16)
+        assert entry["instructions"][0]["address"] == hex(address)
+        assert all(address <= int(inst["address"], 16) < address + size for inst in entry["instructions"])
+
+    limited = TestClient(create_app(elf_limits=ELFWorkerLimits(max_region_bytes=1)))
+    rejected = limited.post("/align/elf", json=payload)
+    assert (rejected.status_code, rejected.json()["error"]["code"]) == (422, "region_byte_limit_exceeded")
+    assert rejected.json()["error"]["details"]["requested"] == oracle["linear_fold_v1"][1]
+
+    stripped = tmp_path / "linear-fold-stripped.elf"
+    subprocess.run(["strip", "--strip-all", "-o", str(stripped), str(binary_path)], check=True, timeout=10)
+    info = client.post("/inspect/elf", json={"content_base64": side(stripped)["content_base64"]}).json()
+    assert info["functions"] == []
+    assert ".text" in info["executable_sections"]
+    payload["b"]["content_base64"] = side(stripped)["content_base64"]
+    stale = client.post("/align/elf", json=payload)
+    assert (stale.status_code, stale.json()["error"]["code"]) == (422, "function_not_found")
+    del payload["b"]["function_id"]
+    fallback = client.post("/align/elf", json=payload)
+    assert fallback.status_code == 200, fallback.text
+    b_provenance = fallback.json()["inputs"]["b"]["provenance"]
+    assert "function" not in b_provenance
+    assert b_provenance["byte_count"] == text_section["byte_count"]
+
+
+@native
+@pytest.mark.parametrize("relocatable", [True, False])
+def test_symbol_bounds_in_relocatable_and_dynamic_tables(tmp_path: Path, relocatable: bool) -> None:
+    path = tmp_path / "linear-fold.bin"
+    source = ROOT / "experiments" / "elf-poc" / "src" / "linear_fold_v1.c"
+    flags = ["-c", "-ffunction-sections"] if relocatable else ["-shared", "-fPIC", "-nostdlib"]
+    subprocess.run(["gcc", *flags, "-o", str(path), str(source)], check=True, timeout=20, capture_output=True)
+    original = inspect_elf_bytes(path.read_bytes(), max_file_bytes=65536)
+    match, = (function for function in original["functions"] if function["name"] == "linear_fold_v1")
+    assert match["boundary_source"]["kind"] == "SHT_SYMTAB"
+    if not relocatable:
+        subprocess.run(["strip", "--strip-all", str(path)], check=True, timeout=10)
+    binary = path.read_bytes()
+    info = inspect_elf_bytes(binary, max_file_bytes=65536)
+    function, = (item for item in info["functions"] if item["name"] == "linear_fold_v1")
+    assert function["boundary_source"]["kind"] == ("SHT_SYMTAB" if relocatable else "SHT_DYNSYM")
+    section = ".text.linear_fold_v1" if relocatable else ".text"
+    extracted = extract_elf_section(binary, section=section, function_id=function["id"])
+    assert extracted.provenance["function"] == function
+    assert extracted.instructions[0].address == function["virtual_address_start"]

@@ -24,9 +24,12 @@ def inspect_elf_binary(
 
 
 def extract_elf_section(
-    binary: bytes, *, section: str, side: str = "a", limits: ELFWorkerLimits | None = None,
+    binary: bytes, *, section: str, function_id: str | None = None,
+    side: str = "a", limits: ELFWorkerLimits | None = None,
 ) -> CanonicalSequence:
-    return extract_native_section(binary, "elf", section=section, side=side, limits=limits)
+    return extract_native_section(
+        binary, "elf", section=section, function_id=function_id, side=side, limits=limits,
+    )
 
 
 def compare_elf_binaries(
@@ -41,5 +44,5 @@ def compare_elf_binaries(
         max_instruction_bytes=min(worker.max_instruction_bytes, comparison.max_instruction_bytes),
     )
     return compare_native_binaries(
-        payload, "elf", limits=comparison, worker_limits=worker, require_section=True,
+        payload, "elf", limits=comparison, worker_limits=worker,
     )

@@ -50,6 +50,8 @@ def test_frontend_assets_served_on_same_origin() -> None:
         'id="elf-file-b"',
         'id="elf-section-a"',
         'id="elf-section-b"',
+        'id="elf-function-a"',
+        'id="elf-function-b"',
         'id="elf-align"',
     ):
         assert element_id in html

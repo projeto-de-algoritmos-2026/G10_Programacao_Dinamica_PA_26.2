@@ -143,8 +143,13 @@ const elfSides = ["a", "b"].map((side) => ({
   file: document.getElementById(`elf-file-${side}`),
   inspect: document.getElementById(`elf-inspect-${side}`),
   section: document.getElementById(`elf-section-${side}`),
+  functionSelect: document.getElementById(`elf-function-${side}`),
+  functionStatus: document.getElementById(`elf-function-status-${side}`),
   status: document.getElementById(`elf-status-${side}`),
   base64: null,
+  functions: [],
+  functionsTruncated: false,
+  sectionIndexes: new Map(),
 }));
 
 const DIRECTION_ARROWS = {
@@ -256,17 +261,48 @@ function updateElfControls() {
     side.file.disabled = comparisonPending;
     side.inspect.disabled = comparisonPending || !side.file.files?.length;
     side.section.disabled = comparisonPending || side.base64 === null;
+    side.functionSelect.disabled = comparisonPending || !side.functionSelect.options?.[1];
   }
   el.elfAlign.disabled = comparisonPending || elfSides.some((side) => !side.base64 || !side.section.value);
 }
 
 function resetElfSide(side) {
   side.base64 = null;
+  side.functions = [];
+  side.functionsTruncated = false;
+  side.sectionIndexes.clear();
   const placeholder = document.createElement("option");
   placeholder.value = "";
   placeholder.textContent = "Selecione a seção";
   side.section.replaceChildren(placeholder);
   side.section.value = "";
+  renderElfFunctions(side);
+}
+
+function renderElfFunctions(side) {
+  const wholeSection = document.createElement("option");
+  wholeSection.value = "";
+  wholeSection.textContent = "Seção inteira";
+  side.functionSelect.replaceChildren(wholeSection);
+  side.functionSelect.value = "";
+  side.functionStatus.textContent = "";
+  if (!side.section.value) {
+    return;
+  }
+
+  const index = side.sectionIndexes.get(side.section.value);
+  const functions = side.functions.filter((region) => region.section_index === index);
+  for (const region of functions) {
+    const option = document.createElement("option");
+    option.value = region.id;
+    option.textContent = `${region.name} · ${region.virtual_address_start} · ${region.byte_count} bytes · ${region.boundary_source.kind}`;
+    side.functionSelect.appendChild(option);
+  }
+  if (side.functionsTruncated) {
+    side.functionStatus.textContent = "A inspeção atingiu o limite de símbolos listados. A seção inteira segue disponível.";
+  } else if (functions.length === 0) {
+    side.functionStatus.textContent = "Sem funções com fronteiras verificáveis nesta seção.";
+  }
 }
 
 async function requestElf(path, payload) {
@@ -304,8 +340,11 @@ async function inspectElfSide(side) {
     const base64 = btoa(binary);
     const info = await requestElf("/inspect/elf", { content_base64: base64 });
     const selectable = new Set(info.executable_sections);
+    side.functions = info.functions;
+    side.functionsTruncated = info.functions_truncated;
     for (const region of info.sections) {
       if (selectable.has(region.name)) {
+        side.sectionIndexes.set(region.name, region.index);
         const option = document.createElement("option");
         option.value = region.name;
         option.textContent = `${region.name} · ${region.virtual_address} · ${region.byte_count} bytes`;
@@ -330,7 +369,13 @@ async function alignElf() {
   clearError();
   setPending(true);
   try {
-    const [a, b] = elfSides.map((side) => ({ content_base64: side.base64, section: side.section.value }));
+    const [a, b] = elfSides.map((side) => {
+      const input = { content_base64: side.base64, section: side.section.value };
+      if (side.functionSelect.value) {
+        input.function_id = side.functionSelect.value;
+      }
+      return input;
+    });
     const result = await requestElf("/align/elf", { a, b, ...readParameters() });
     lastRequestPayload = null;
     renderResult(result);
@@ -476,9 +521,14 @@ function renderResult(data) {
   for (const [target, input] of [[el.auditElfA, data.inputs.a], [el.auditElfB, data.inputs.b]]) {
     const p = input.provenance;
     target.classList.toggle("hidden", !p);
-    target.textContent = p
-      ? `Seção ${p.section_name} (#${p.section_index}) · ${p.virtual_address_start}–${p.virtual_address_end} · ${p.byte_count} bytes · SHA-256 do arquivo ${p.file_sha256}`
-      : "";
+    target.textContent = "";
+    if (p) {
+      const label = `Seção ${p.section_name} (#${p.section_index})`;
+      const region = p.function;
+      const source = region?.boundary_source;
+      const boundary = source ? ` · Função ${region.name} (${source.kind} #${source.table_index}, símbolo #${source.symbol_index})` : "";
+      target.textContent = `${label}${boundary} · ${p.virtual_address_start}–${p.virtual_address_end} · ${p.byte_count} bytes · SHA-256 do arquivo ${p.file_sha256}`;
+    }
   }
 
   renderAuditList(el.auditListA, instA, data.intervals.a);
@@ -1240,7 +1290,10 @@ for (const side of elfSides) {
     updateElfControls();
   });
   side.inspect.addEventListener("click", () => inspectElfSide(side));
-  side.section.addEventListener("change", updateElfControls);
+  side.section.addEventListener("change", () => {
+    renderElfFunctions(side);
+    updateElfControls();
+  });
 }
 el.elfAlign.addEventListener("click", alignElf);
 

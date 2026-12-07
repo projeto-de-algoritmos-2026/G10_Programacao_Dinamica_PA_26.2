@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from backend.algorithms import DEFAULT_SCORING
-from backend.analysis.elf_parser import valid_elf_section_name
+from backend.analysis.elf_parser import valid_elf_function_id, valid_elf_section_name
 from backend.analysis.errors import ThreatAlignError
 from backend.analysis.importer import compute_originals_sha256, parse_instruction
 from backend.analysis.models import (
@@ -91,6 +91,7 @@ def invoke_native_worker(
     binary_format: NativeFormat,
     mode: str,
     section: str = ".text",
+    function_id: str | None = None,
     limits: NativeWorkerLimits | None = None,
     field: str | None = None,
     _simulate_delay_ms: int = 0,
@@ -148,6 +149,8 @@ def invoke_native_worker(
                 "--memory-mb",
                 str(cfg.memory_mb),
             ]
+            if function_id is not None:
+                cmd.append(f"--function-id={function_id}")
             if _simulate_delay_ms > 0:
                 cmd.extend(["--simulate-delay-ms", str(_simulate_delay_ms)])
             if _simulate_memory_mb > 0:
@@ -356,6 +359,7 @@ def extract_native_section(
     binary_format: NativeFormat,
     *,
     section: str = ".text",
+    function_id: str | None = None,
     side: str = "a",
     limits: NativeWorkerLimits | None = None,
 ) -> CanonicalSequence:
@@ -367,6 +371,7 @@ def extract_native_section(
         binary_format=binary_format,
         mode="extract",
         section=section,
+        function_id=function_id,
         limits=cfg,
         field=field_name,
     )
@@ -447,14 +452,18 @@ def decode_binary_base64(raw_b64: Any, *, field: str) -> bytes:
         ) from exc
 
 
-def _validate_binary_side(side: str, raw: Any, *, require_section: bool) -> tuple[bytes, str]:
+def _validate_binary_side(
+    side: str, raw: Any, binary_format: NativeFormat,
+) -> tuple[bytes, str, str | None]:
     if not isinstance(raw, dict):
         raise ThreatAlignError(
             code="invalid_request",
             message=f"O campo '{side}' deve ser um objeto com 'content_base64' e 'section'.",
             field=side,
         )
-    allowed = frozenset({"content_base64", "section"})
+    allowed = {"content_base64", "section"}
+    if binary_format == "elf":
+        allowed.add("function_id")
     for key in raw:
         if key not in allowed:
             raise ThreatAlignError(
@@ -468,18 +477,25 @@ def _validate_binary_side(side: str, raw: Any, *, require_section: bool) -> tupl
             message=f"Campo obrigatório ausente: '{side}.content_base64'.",
             field=f"{side}.content_base64",
         )
-    section = raw.get("section") if require_section else raw.get("section", ".text")
+    section = raw.get("section") if binary_format == "elf" else raw.get("section", ".text")
     if (
         not isinstance(section, str) or not section.strip() or "\x00" in section
-        or (require_section and not valid_elf_section_name(section))
+        or (binary_format == "elf" and not valid_elf_section_name(section))
     ):
         raise ThreatAlignError(
             code="invalid_request",
             message=f"O campo '{side}.section' deve ser o nome de uma seção executável.",
             field=f"{side}.section",
         )
+    function_id = raw.get("function_id")
+    if "function_id" in raw and (not isinstance(function_id, str) or not valid_elf_function_id(function_id)):
+        raise ThreatAlignError(
+            code="invalid_request",
+            message="Selecione uma função retornada na inspeção ELF.",
+            field=f"{side}.function_id",
+        )
     binary = decode_binary_base64(raw["content_base64"], field=f"{side}.content_base64")
-    return binary, section
+    return binary, section, function_id
 
 
 def compare_native_binaries(
@@ -488,7 +504,6 @@ def compare_native_binaries(
     *,
     limits: ComparisonLimits | None = None,
     worker_limits: NativeWorkerLimits,
-    require_section: bool = False,
 ) -> dict[str, Any]:
     """Extrai regiões executáveis de dois binários x86-64 e compara pelo mesmo serviço."""
     cfg_limits = DEFAULT_LIMITS if limits is None else limits
@@ -516,16 +531,20 @@ def compare_native_binaries(
                 field=required,
             )
 
-    bytes_a, section_a = _validate_binary_side("a", payload["a"], require_section=require_section)
-    bytes_b, section_b = _validate_binary_side("b", payload["b"], require_section=require_section)
+    bytes_a, section_a, function_a = _validate_binary_side("a", payload["a"], binary_format)
+    bytes_b, section_b, function_b = _validate_binary_side("b", payload["b"], binary_format)
     scoring = (
         _validate_scoring(payload["scoring"])
         if "scoring" in payload
         else DEFAULT_SCORING
     )
 
-    seq_a = extract_native_section(bytes_a, binary_format, section=section_a, side="a", limits=worker_limits)
-    seq_b = extract_native_section(bytes_b, binary_format, section=section_b, side="b", limits=worker_limits)
+    seq_a = extract_native_section(
+        bytes_a, binary_format, section=section_a, function_id=function_a, side="a", limits=worker_limits,
+    )
+    seq_b = extract_native_section(
+        bytes_b, binary_format, section=section_b, function_id=function_b, side="b", limits=worker_limits,
+    )
 
     return compare_canonical_sequences(
         seq_a,

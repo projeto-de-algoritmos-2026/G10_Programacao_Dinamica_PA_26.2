@@ -1,6 +1,6 @@
 # Roteiro de apresentação do ThreatAlign
 
-**Duração estimada de 9 minutos.** Lucas Zanetti apresenta o problema, a programação dinâmica e as evidências de validação. Gustavo Xavier Evangelista apresenta toda a demonstração e encerra. O [roteiro de cinco minutos](demonstracao.md#roteiro-de-cinco-minutos) traz o corte para a gravação curta.
+**Duração estimada de 9 minutos.** Lucas Zanetti apresenta o problema, a programação dinâmica e as evidências de validação, e faz o encerramento. Gustavo Xavier Evangelista conduz toda a demonstração. O [roteiro de cinco minutos](demonstracao.md#roteiro-de-cinco-minutos) traz o corte para a gravação curta.
 
 ## Preparação
 
@@ -75,7 +75,7 @@
 >
 > Na parte de desempenho, a matriz completa permite reconstruir o caminho. Quando queremos somente o escore, podemos guardar duas linhas. No cenário de 499 por 499 instruções, a matriz aloca 250 mil células e a versão de escore aloca mil. Os escores coincidiram nas 54 comparações do benchmark. Essa redução é de memória. O tempo depende do cenário.
 
-## 8:35–9:00 · Gustavo · Encerramento
+## 8:35–9:00 · Lucas · Encerramento
 
 **Na tela.** Mostre o repositório e o índice de artefatos no README.
 

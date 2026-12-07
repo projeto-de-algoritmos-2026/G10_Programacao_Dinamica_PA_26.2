@@ -2,7 +2,7 @@
 
 O vídeo de cinco minutos apresenta o alinhamento de instruções e as expansões de P1 e P2. Abra a aplicação conforme o [README](../README.md) e deixe os exemplos preparados em abas separadas. Para mostrar ELF e PE ao vivo, use o servidor em Linux x86-64 com Landlock, seccomp e Capstone. O [registro do aceite técnico](aceite-tecnico.md) vincula as evidências ao commit validado.
 
-O [roteiro falado de aproximadamente nove minutos](roteiro-apresentacao.md) traz as falas e indica o que fica na tela. Lucas apresenta a teoria e a validação. Gustavo conduz toda a demonstração.
+O [roteiro falado de aproximadamente nove minutos](roteiro-apresentacao.md) traz as falas e indica o que fica na tela. Lucas apresenta a teoria, a validação e o encerramento. Gustavo conduz toda a demonstração.
 
 ## Roteiro de cinco minutos
 
@@ -13,7 +13,7 @@ O [roteiro falado de aproximadamente nove minutos](roteiro-apresentacao.md) traz
 | 2:05–2:55 | Gustavo | Mostrar as funções `linear_fold_v1` e `linear_fold_v2` nas amostras ELF, apontar `SHT_SYMTAB` na auditoria e indicar a opção de seção inteira. Mostrar a resposta preparada de inspeção PE. |
 | 2:55–3:50 | Gustavo | Mostrar os dois grupos do lote com limiar `0,45`, abrir um par no mapa de calor e apontar o grafo de exemplo. Mostrar as abas preparadas com a comparação AArch64 e o JSON do Ghidra. |
 | 3:50–4:40 | Lucas | Explicar a prova e o oráculo. Mostrar por que o controle do corpus obteve 100% de identidade local apesar da baixa cobertura. Na [tabela de desempenho](resultados.md#escalabilidade-e-pontuação-ta-17), comparar 250.000 células na matriz com 1.000 em duas linhas para `499 × 499`, com o mesmo escore. |
-| 4:40–5:00 | Gustavo | Encerrar com o índice de artefatos e o alcance da comparação estrutural. |
+| 4:40–5:00 | Lucas | Encerrar com o índice de artefatos e o alcance da comparação estrutural. |
 
 ## Verificação da interface no ensaio
 

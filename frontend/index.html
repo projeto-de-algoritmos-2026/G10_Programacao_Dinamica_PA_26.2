@@ -132,6 +132,30 @@
       </section>
     </form>
 
+    <details class="panel batch-panel">
+      <summary>Comparar seções de binários ELF x86-64</summary>
+      <p class="muted">Use arquivos benignos em Linux x86-64 com isolamento habilitado. A comparação usa os parâmetros acima.</p>
+      <div class="audit-grid">
+        <div>
+          <label for="elf-file-a">Arquivo ELF A</label>
+          <input id="elf-file-a" type="file" />
+          <button id="elf-inspect-a" type="button" class="btn-chip" disabled>Inspecionar A</button>
+          <label for="elf-section-a">Seção executável A</label>
+          <select id="elf-section-a" disabled><option value="">Selecione a seção</option></select>
+          <p id="elf-status-a" class="muted" role="status"></p>
+        </div>
+        <div>
+          <label for="elf-file-b">Arquivo ELF B</label>
+          <input id="elf-file-b" type="file" />
+          <button id="elf-inspect-b" type="button" class="btn-chip" disabled>Inspecionar B</button>
+          <label for="elf-section-b">Seção executável B</label>
+          <select id="elf-section-b" disabled><option value="">Selecione a seção</option></select>
+          <p id="elf-status-b" class="muted" role="status"></p>
+        </div>
+      </div>
+      <button id="elf-align" type="button" class="btn-primary" disabled>Comparar seções ELF</button>
+    </details>
+
     <section id="error-box" class="error-box hidden" role="alert" aria-live="assertive">
       <div class="error-header">
         <span id="error-code" class="badge badge-error"></span>
@@ -148,7 +172,7 @@
         </div>
         <div class="summary-actions">
           <div id="res-params" class="params-summary"></div>
-          <div class="export-controls" role="group" aria-label="Exportar relatório">
+          <div id="export-controls" class="export-controls" role="group" aria-label="Exportar relatório">
             <button id="btn-export-json" type="button" class="btn-chip">Exportar JSON</button>
             <button id="btn-export-md" type="button" class="btn-chip">Exportar Markdown</button>
           </div>
@@ -266,11 +290,13 @@
           <div>
             <h4>Recorte A (<span id="audit-len-a">0</span> instruções)</h4>
             <p class="hash-line">SHA-256: <code id="audit-sha-a"></code></p>
+            <p id="audit-elf-a" class="hash-line hidden"></p>
             <ol id="audit-list-a" class="seq-list"></ol>
           </div>
           <div>
             <h4>Recorte B (<span id="audit-len-b">0</span> instruções)</h4>
             <p class="hash-line">SHA-256: <code id="audit-sha-b"></code></p>
+            <p id="audit-elf-b" class="hash-line hidden"></p>
             <ol id="audit-list-b" class="seq-list"></ol>
           </div>
         </div>

@@ -4,6 +4,8 @@
 
 ---
 
+A [TA-09](elf-x86-64.md) documenta a integração posterior e seu ambiente de aceite. Os resultados abaixo registram a decisão original da TA-07.
+
 ## 1. Parecer executivo e decisão
 
 - **Decisão da TA-07:** **ADIAR a integração da inspeção e comparação ELF na aplicação web (`TA-09`) para o pós-P0 (P1)**, mantendo o MVP P0 e o roteiro de demonstração no fluxo textual e JSON validado.

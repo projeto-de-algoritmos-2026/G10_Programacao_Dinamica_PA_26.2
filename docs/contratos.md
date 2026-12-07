@@ -91,7 +91,11 @@ Falhas de transporte, validação e execução usam `{ "error": { "code": string
 
 A [fixture JSON da TA-01](../backend/tests/fixtures/ta01-align.json) tem requisição, código HTTP e corpo esperado para a inserção global de `NOP`, ausência de alinhamento local e operando tipado inválido. As respostas de sucesso omitem `algorithm_stats.elapsed_ms` das comparações exatas. O teste deve verificar seu tipo e intervalo separadamente.
 
-Na TA-09, o adaptador ELF pode produzir o mesmo formato canônico com `format: "elf"`, `source_position: null` e `address` em hexadecimal minúsculo com prefixo `0x`. A proveniência inclui o SHA-256 do arquivo, arquitetura, nome e índice da seção, faixa de endereços e contagens de bytes e instruções. O transporte para inspeção e seleção da região, bem como seus erros de arquivo, arquitetura e região, será detalhado após o aceite da TA-07.
+`POST /inspect/elf` recebe `{"content_base64": string}` e retorna formato, arquitetura, dialeto, SHA-256 e tamanho do arquivo, metadados de `sections` e os nomes em `executable_sections` que podem ser selecionados.
+
+`POST /align/elf` recebe `a` e `b` com `{"content_base64": string, "section": string}`, além de `algorithm`, `normalization` e `scoring` opcional. O nome de cada seção é obrigatório. A comparação usa o serviço canônico de `POST /align`. Cada lado retorna `format: "elf"`, `source_position: null`, endereços em hexadecimal minúsculo com prefixo `0x` e proveniência com arquitetura, SHA-256 do arquivo, da região e das instruções originais, nome e índice da seção, offset, flags, intervalo virtual semiaberto e contagens de bytes e instruções.
+
+Ambos os endpoints aplicam o limite de corpo JSON e a trava de admissão da API. Arquivo inválido, arquitetura incompatível, seção inexistente, ambígua, não executável, vazia ou fora de limites, desmontagem incompleta e excesso de cota retornam HTTP `422`. Ausência do isolamento exigido ou do desmontador retorna `503`. Falha de subprocesso ou protocolo retorna `502`, e prazo excedido retorna `504`. O worker só lê a amostra após impor Landlock, seccomp e limites de processo. O [guia ELF](elf-x86-64.md) descreve o ambiente e os comandos de aceite.
 
 ## Laboratório visual (`POST /align/trace` — TA-12)
 

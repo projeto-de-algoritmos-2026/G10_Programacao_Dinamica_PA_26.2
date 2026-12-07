@@ -46,6 +46,11 @@ def test_frontend_assets_served_on_same_origin() -> None:
         'id="batch-table"',
         'id="btn-export-json"',
         'id="btn-export-md"',
+        'id="elf-file-a"',
+        'id="elf-file-b"',
+        'id="elf-section-a"',
+        'id="elf-section-b"',
+        'id="elf-align"',
     ):
         assert element_id in html
 

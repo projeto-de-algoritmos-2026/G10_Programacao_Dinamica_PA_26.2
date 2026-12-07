@@ -116,6 +116,9 @@ const el = {
   auditShaB: document.getElementById("audit-sha-b"),
   auditListA: document.getElementById("audit-list-a"),
   auditListB: document.getElementById("audit-list-b"),
+  auditElfA: document.getElementById("audit-elf-a"),
+  auditElfB: document.getElementById("audit-elf-b"),
+  exportControls: document.getElementById("export-controls"),
   btnExportJson: document.getElementById("btn-export-json"),
   btnExportMd: document.getElementById("btn-export-md"),
   visualLabPanel: document.getElementById("visual-lab-panel"),
@@ -133,7 +136,16 @@ const el = {
   labStepDetail: document.getElementById("lab-step-detail"),
   labMatrixTable: document.getElementById("lab-matrix-table"),
   labStepsList: document.getElementById("lab-steps-list"),
+  elfAlign: document.getElementById("elf-align"),
 };
+
+const elfSides = ["a", "b"].map((side) => ({
+  file: document.getElementById(`elf-file-${side}`),
+  inspect: document.getElementById(`elf-inspect-${side}`),
+  section: document.getElementById(`elf-section-${side}`),
+  status: document.getElementById(`elf-status-${side}`),
+  base64: null,
+}));
 
 const DIRECTION_ARROWS = {
   diagonal: "↖",
@@ -236,6 +248,97 @@ function setPending(pending) {
   el.btnCompare.disabled = pending;
   el.btnLabToggleAlg.disabled = pending;
   el.btnBatchRun.disabled = pending;
+  updateElfControls();
+}
+
+function updateElfControls() {
+  for (const side of elfSides) {
+    side.file.disabled = comparisonPending;
+    side.inspect.disabled = comparisonPending || !side.file.files?.length;
+    side.section.disabled = comparisonPending || side.base64 === null;
+  }
+  el.elfAlign.disabled = comparisonPending || elfSides.some((side) => !side.base64 || !side.section.value);
+}
+
+function resetElfSide(side) {
+  side.base64 = null;
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = "Selecione a seção";
+  side.section.replaceChildren(placeholder);
+  side.section.value = "";
+}
+
+async function requestElf(path, payload) {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const body = await response.json();
+  if (!response.ok) {
+    throw body.error || { code: `http_${response.status}`, message: "Falha ao processar o ELF." };
+  }
+  return body;
+}
+
+async function inspectElfSide(side) {
+  const file = side.file.files[0];
+  if (comparisonPending || !file) {
+    return;
+  }
+  resetElfSide(side);
+  if (file.size > 1_048_576) {
+    side.status.textContent = "O arquivo ultrapassa o limite de 1 MiB.";
+    updateElfControls();
+    return;
+  }
+  setPending(true);
+  side.status.textContent = "Inspecionando arquivo…";
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 8192) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    }
+    const base64 = btoa(binary);
+    const info = await requestElf("/inspect/elf", { content_base64: base64 });
+    const selectable = new Set(info.executable_sections);
+    for (const region of info.sections) {
+      if (selectable.has(region.name)) {
+        const option = document.createElement("option");
+        option.value = region.name;
+        option.textContent = `${region.name} · ${region.virtual_address} · ${region.byte_count} bytes`;
+        side.section.appendChild(option);
+      }
+    }
+    side.base64 = selectable.size ? base64 : null;
+    side.status.textContent = selectable.size
+      ? `${info.architecture} · SHA-256 do arquivo ${info.file_sha256}`
+      : "O arquivo não contém seções executáveis selecionáveis.";
+  } catch (error) {
+    side.status.textContent = error.message || "Não foi possível inspecionar o ELF.";
+  } finally {
+    setPending(false);
+  }
+}
+
+async function alignElf() {
+  if (comparisonPending || el.elfAlign.disabled) {
+    return;
+  }
+  clearError();
+  setPending(true);
+  try {
+    const [a, b] = elfSides.map((side) => ({ content_base64: side.base64, section: side.section.value }));
+    const result = await requestElf("/align/elf", { a, b, ...readParameters() });
+    lastRequestPayload = null;
+    renderResult(result);
+  } catch (error) {
+    showError({ code: error.code || "network_error", message: error.message, field: error.field });
+  } finally {
+    setPending(false);
+  }
 }
 
 function readParameters() {
@@ -275,7 +378,7 @@ function renderAuditList(listEl, instructions, interval) {
     if (inRange) {
       li.className = "in-interval";
     }
-    li.textContent = `${formatSourcePosition(inst.source_position)}  ${inst.original}  →  ${inst.token}`;
+    li.textContent = `${inst.address ?? formatSourcePosition(inst.source_position)}  ${inst.original}  →  ${inst.token}`;
     listEl.appendChild(li);
   }
 }
@@ -283,6 +386,9 @@ function renderAuditList(listEl, instructions, interval) {
 function renderResult(data) {
   clearError();
   el.resultSection.classList.remove("hidden");
+  const isElf = data.inputs.a.format === "elf";
+  el.exportControls.classList.toggle("hidden", isElf);
+  el.visualLabPanel.classList.toggle("hidden", isElf);
 
   const isAligned = data.status === "aligned";
   el.resStatus.textContent = isAligned ? "aligned" : "no_positive_alignment";
@@ -334,7 +440,7 @@ function renderResult(data) {
 
       const tdPosA = document.createElement("td");
       tdPosA.className = "mono";
-      tdPosA.textContent = recA ? formatSourcePosition(recA.source_position) : "—";
+      tdPosA.textContent = recA ? recA.address ?? formatSourcePosition(recA.source_position) : "—";
 
       const tdOrigA = document.createElement("td");
       tdOrigA.className = "mono";
@@ -346,7 +452,7 @@ function renderResult(data) {
 
       const tdPosB = document.createElement("td");
       tdPosB.className = "mono";
-      tdPosB.textContent = recB ? formatSourcePosition(recB.source_position) : "—";
+      tdPosB.textContent = recB ? recB.address ?? formatSourcePosition(recB.source_position) : "—";
 
       const tdOrigB = document.createElement("td");
       tdOrigB.className = "mono";
@@ -367,6 +473,13 @@ function renderResult(data) {
   el.auditLenB.textContent = String(data.inputs.b.length);
   el.auditShaA.textContent = data.inputs.a.sha256;
   el.auditShaB.textContent = data.inputs.b.sha256;
+  for (const [target, input] of [[el.auditElfA, data.inputs.a], [el.auditElfB, data.inputs.b]]) {
+    const p = input.provenance;
+    target.classList.toggle("hidden", !p);
+    target.textContent = p
+      ? `Seção ${p.section_name} (#${p.section_index}) · ${p.virtual_address_start}–${p.virtual_address_end} · ${p.byte_count} bytes · SHA-256 do arquivo ${p.file_sha256}`
+      : "";
+  }
 
   renderAuditList(el.auditListA, instA, data.intervals.a);
   renderAuditList(el.auditListB, instB, data.intervals.b);
@@ -998,7 +1111,8 @@ async function runFlow() {
 }
 
 async function handleExportReport(format) {
-  if (!lastRequestPayload) {
+  const payload = lastRequestPayload;
+  if (!payload) {
     return;
   }
   const url = format === "markdown" ? "/align/report?format=markdown" : "/align/report";
@@ -1008,7 +1122,7 @@ async function handleExportReport(format) {
     const response = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(lastRequestPayload),
+      body: JSON.stringify(payload),
     });
     if (!response.ok) {
       const errBody = await response.json();
@@ -1024,7 +1138,7 @@ async function handleExportReport(format) {
         ? "text/markdown;charset=utf-8"
         : "application/json;charset=utf-8";
     const ext = format === "markdown" ? "md" : "json";
-    const filename = `threatalign-report-${lastRequestPayload.algorithm}-${lastRequestPayload.normalization}.${ext}`;
+    const filename = `threatalign-report-${payload.algorithm}-${payload.normalization}.${ext}`;
 
     const blob = new Blob([content], { type: mime });
     const blobUrl = URL.createObjectURL(blob);
@@ -1119,6 +1233,16 @@ el.btnLabToggleAlg.addEventListener("click", () => {
 
 el.btnExportJson.addEventListener("click", () => handleExportReport("json"));
 el.btnExportMd.addEventListener("click", () => handleExportReport("markdown"));
+for (const side of elfSides) {
+  side.file.addEventListener("change", () => {
+    resetElfSide(side);
+    side.status.textContent = "";
+    updateElfControls();
+  });
+  side.inspect.addEventListener("click", () => inspectElfSide(side));
+  side.section.addEventListener("change", updateElfControls);
+}
+el.elfAlign.addEventListener("click", alignElf);
 
 attachFileLoader(el.fileA, el.formatA, el.contentA);
 attachFileLoader(el.fileB, el.formatB, el.contentB);

@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Literal
 
-InputFormat = Literal["text", "json", "pe"]
+InputFormat = Literal["text", "json", "pe", "elf"]
 NormalizationMode = Literal["literal", "operand_types", "opcode"]
 OperandType = Literal["REG", "IMM", "MEM"]
 

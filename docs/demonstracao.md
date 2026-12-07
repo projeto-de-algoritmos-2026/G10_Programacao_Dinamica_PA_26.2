@@ -2,17 +2,18 @@
 
 O vídeo de cinco minutos apresenta o alinhamento de instruções e as expansões de P1 e P2. Abra a aplicação conforme o [README](../README.md) e deixe os exemplos preparados em abas separadas. Para mostrar ELF e PE ao vivo, use o servidor em Linux x86-64 com Landlock, seccomp e Capstone. O [registro do aceite técnico](aceite-tecnico.md) vincula as evidências ao commit validado.
 
+O [roteiro falado de aproximadamente nove minutos](roteiro-apresentacao.md) traz as falas e indica o que fica na tela. Lucas apresenta a teoria e a validação. Gustavo conduz toda a demonstração.
+
 ## Roteiro de cinco minutos
 
 | Tempo | Pessoa | Demonstração |
 |---|---|---|
-| 0:00–0:20 | Integrante A | Apresentar o problema e mostrar como a normalização transforma cada instrução em um token comparável. |
-| 0:20–1:20 | Integrante A | Em **Global · Inserção NOP**, mostrar a [recorrência e a matriz resolvida](algoritmos.md). Explicar diagonal, lacunas e consumo dos dois recortes. O escore é 10, a identidade é 85,7% e ambas as coberturas são 100%. Comparar com **Local · Trecho ADD**, que obtém escore 2 e identidade 100% sobre apenas 33,3% de cada recorte. |
-| 1:20–1:55 | Integrante A | Voltar ao exemplo global. No laboratório visual, avançar para o passo que corresponde à lacuna de `NOP`. Mostrar o JSON exportado e o resultado `reproducible: true` da reexecução preparada. |
-| 1:55–2:40 | Integrante B | Mostrar os dois binários benignos da TA-07 em `.text`. Selecionar `linear_fold_v1` e `linear_fold_v2`, apontar `SHT_SYMTAB` na trilha de auditoria e mostrar que a seção inteira também pode ser selecionada. Mostrar uma resposta já preparada de inspeção PE com `.text` e `.altcode`. |
-| 2:40–3:25 | Integrante B | No mapa de calor, abrir o par das versões de telemetria. Mostrar os dois grupos do lote com limiar `0,45` e o grafo de exemplo, que tem quatro blocos e cinco arestas. |
-| 3:25–4:10 | Integrante B | Mostrar na [tabela de desempenho](resultados.md#escalabilidade-e-pontuação-ta-17) que o escore é preservado com duas linhas e que as células alocadas caem de 250.000 para 1.000 no caso `499 × 499`. Apontar a comparação AArch64 e o JSON exportado do Ghidra nas abas preparadas. |
-| 4:10–5:00 | Ambos | A explica o papel da prova e do oráculo. B mostra o controle de telemetria versus leitura de sensor, com identidade local de 100% e cobertura de 31,3% e 27,8%. Encerrar apontando o índice de artefatos e as limitações da similaridade estrutural. |
+| 0:00–1:00 | Lucas | Apresentar o problema, a normalização e a [matriz resolvida](algoritmos.md). Explicar as escolhas da recorrência e o que muda no alinhamento local. |
+| 1:00–2:05 | Gustavo | Rodar **Global · Inserção NOP** e mostrar escore 10, cobertura total e a lacuna no laboratório visual. Comparar com **Local · Trecho ADD**, que consome 33,3% de cada recorte. Mostrar o JSON exportado e `reproducible: true` na resposta de replay preparada. |
+| 2:05–2:55 | Gustavo | Mostrar as funções `linear_fold_v1` e `linear_fold_v2` nas amostras ELF, apontar `SHT_SYMTAB` na auditoria e indicar a opção de seção inteira. Mostrar a resposta preparada de inspeção PE. |
+| 2:55–3:50 | Gustavo | Mostrar os dois grupos do lote com limiar `0,45`, abrir um par no mapa de calor e apontar o grafo de exemplo. Mostrar as abas preparadas com a comparação AArch64 e o JSON do Ghidra. |
+| 3:50–4:40 | Lucas | Explicar a prova e o oráculo. Mostrar por que o controle do corpus obteve 100% de identidade local apesar da baixa cobertura. Na [tabela de desempenho](resultados.md#escalabilidade-e-pontuação-ta-17), comparar 250.000 células na matriz com 1.000 em duas linhas para `499 × 499`, com o mesmo escore. |
+| 4:40–5:00 | Gustavo | Encerrar com o índice de artefatos e o alcance da comparação estrutural. |
 
 ## Verificação da interface no ensaio
 

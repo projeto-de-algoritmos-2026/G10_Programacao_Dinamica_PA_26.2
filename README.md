@@ -1,4 +1,5 @@
 # ThreatAlign
+Video apresentação: https://youtu.be/2OVEX5dR_5o
 
 Projeto de Algoritmos, UnB, 2026/2 — Grupo 10. O ThreatAlign propõe uma ferramenta local de análise estática que compara sequências de instruções Assembly e mostra as correspondências, substituições e lacunas que sustentam o resultado.
 
